@@ -1,5 +1,11 @@
 import { createClient } from "@/lib/supabase/server";
 
+interface BalanceRow {
+  member_id: string;
+  net: number | string;
+  business_members: { profiles: { full_name: string } | null } | null;
+}
+
 const inr = (n: number | string) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(n));
 
 export default async function Dashboard() {
@@ -10,7 +16,7 @@ export default async function Dashboard() {
     return (
       <main className="mx-auto max-w-md p-6">
         <h1 className="text-2xl font-semibold">No business yet</h1>
-        <p className="mt-2 text-slate-600">Ask a partner to add you, or create your business from the Supabase SQL editor with <code>select create_business('Your name');</code> until the onboarding screen ships.</p>
+        <p className="mt-2 text-slate-600">Ask a partner to add you, or create your business from the Supabase SQL editor with <code>{"select create_business('Your name');"}</code> until the onboarding screen ships.</p>
       </main>
     );
   }
@@ -27,7 +33,7 @@ export default async function Dashboard() {
       <section>
         <h2 className="mb-2 text-lg font-medium">Partner balances</h2>
         <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200">
-          {(balances ?? []).map((b: any) => (
+          {((balances ?? []) as unknown as BalanceRow[]).map((b) => (
             <li key={b.member_id} className="flex justify-between p-3">
               <span>{b.business_members?.profiles?.full_name || "Partner"}</span>
               <span className={Number(b.net) < 0 ? "text-red-600" : "text-ledger"}>

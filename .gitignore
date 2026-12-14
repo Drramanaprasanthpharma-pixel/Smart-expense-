@@ -10,3 +10,5 @@ android/app/build/
 android/.gradle/
 local.properties
 .vercel/
+next-env.d.ts
+*.tsbuildinfo
