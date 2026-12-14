@@ -15,8 +15,10 @@ export async function middleware(req: NextRequest) {
     },
   });
   const { data: { user } } = await supabase.auth.getUser(); // validates the session server-side
-  if (!user && !req.nextUrl.pathname.startsWith("/login")) return NextResponse.redirect(new URL("/login", req.url));
-  if (user && req.nextUrl.pathname === "/login") return NextResponse.redirect(new URL("/dashboard", req.url));
+  const path = req.nextUrl.pathname;
+  const isPublic = ["/login", "/signup", "/forgot-password", "/auth"].some((p) => path === p || path.startsWith(p + "/"));
+  if (!user && !isPublic) return NextResponse.redirect(new URL("/login", req.url));
+  if (user && (path === "/login" || path === "/signup")) return NextResponse.redirect(new URL("/dashboard", req.url));
   return res;
 }
 export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|ico)$).*)"] };

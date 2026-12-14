@@ -30,7 +30,60 @@ Nothing here is verified against a live Supabase project or Resend yet.
 `npm test` runs the logic tests (allocation, balances, ownership, PIN, OCR parser).
 Database rules: run `supabase/migrations/*.sql` on a scratch Postgres, then `tests/db_smoke.sql`.
 
-## Emails
+## Authentication emails (Resend SMTP)
+
+Sign-up confirmation and password-reset emails are sent by **Supabase Auth**, not by this app's code. Until you configure custom SMTP, Supabase uses its built-in test mailer. That mailer sends only a few emails per hour and only to members of your Supabase organization, which causes "email rate limit exceeded" (HTTP 429, code `over_email_send_rate_limit`). Code cannot fix this. You must configure the settings below in the Supabase Dashboard. **Keep "Confirm email" turned on.** Never disable it as a workaround.
+
+### 1. Resend
+1. In Resend, add and verify your sending domain (DNS records). A subdomain such as `auth.yourdomain.com` keeps its reputation separate.
+2. Create an API key with **Sending access**. Name it something like `supabase-auth`.
+
+### 2. Supabase Dashboard
+Authentication → **Emails → SMTP Settings** (labelled Project Settings → Auth in older dashboards). Enable **Custom SMTP** and enter:
+
+| Field | Value |
+|---|---|
+| Sender email | An address on your verified domain, e.g. `no-reply@auth.yourdomain.com` |
+| Sender name | Smart Business Finance |
+| Host | `smtp.resend.com` |
+| Port | `465` (SSL) or `587` (STARTTLS) |
+| Username | `resend` |
+| Password | The Resend API key (`re_...`) |
+
+Then:
+- Authentication → **Rate Limits**: raise "emails sent per hour" to match your partner count. Custom SMTP starts with a low default.
+- Authentication → **Sign In / Providers → Email**: keep **Confirm email** enabled.
+- Authentication → **URL Configuration**: set **Site URL** to your Vercel URL and add `https://YOUR-APP.vercel.app/auth/callback` (and `http://localhost:3000/auth/callback` for development) to **Redirect URLs**.
+- Authentication → **Email Templates**: the default templates work. If you edit them, keep the `{{ .ConfirmationURL }}` link.
+- In Vercel set `APP_URL` to the same site URL so links in emails point at the right place.
+
+### 3. Keep auth and expense emails separate
+| | Auth emails | Expense notifications |
+|---|---|---|
+| Sent by | Supabase Auth through SMTP | `supabase/functions/send-emails` through the Resend API |
+| Credential lives in | Supabase Dashboard SMTP settings | Supabase function secrets (`RESEND_API_KEY`, `EMAIL_FROM`) |
+| Sender | `no-reply@auth.yourdomain.com` | `notify@yourdomain.com` |
+
+Use two separate Resend API keys so each can be revoked on its own, and two sender addresses so a problem with one stream does not affect the other.
+
+### How the app handles limits
+- Any 429 or `over_email_send_rate_limit` response shows a message and a live countdown instead of a raw error.
+- Sign-up, resend and reset share one 60-second cooldown stored in an HttpOnly cookie, and the buttons disable while a request runs, so repeat clicks never reach Supabase. This is a convenience layer. Supabase's own limits are the real enforcement.
+- After sign-up the confirmation screen offers **Resend confirmation email** with a countdown. Logging in with an unconfirmed address offers it too.
+- Supabase never creates a second account for an address that already exists. The app detects this and shows the same neutral message, so the form cannot be used to discover which emails are registered.
+- Reset requests always answer "If an account exists for that email, we sent a reset link."
+
+### Testing it end to end (after SMTP is configured)
+1. Open `/signup`, register with a real inbox. Confirm a message arrives from your domain, with Resend showing it as delivered.
+2. Click the link. You land on `/dashboard` signed in.
+3. Sign out and in again at `/login`.
+4. Open `/forgot-password`, request a link, click it, set a new password at `/reset-password`, then sign in with it.
+5. Sign up again with the same address. No second account or email is created, and a neutral message shows.
+6. Click Resend repeatedly. The button stays disabled for the countdown.
+
+Logic for every one of these flows is covered by `tests/auth.test.ts` using a simulated Supabase client. Real email delivery can only be checked with the steps above.
+
+## Expense notification emails
 
 Every `save_expense` call writes one outbox row per other active partner inside the same transaction as the expense, so an email failure never loses a record. The edge function claims due rows, sends through Resend with an idempotency key, logs each attempt, and retries with backoff up to 6 times.
 
