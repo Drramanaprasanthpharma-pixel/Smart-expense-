@@ -1,0 +1,12 @@
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+keystore.properties
+android/app/build/
+android/.gradle/
+local.properties
+.vercel/
