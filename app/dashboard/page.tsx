@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { createBusinessAction } from "./actions";
 
 interface BalanceRow {
   member_id: string;
@@ -8,15 +9,26 @@ interface BalanceRow {
 
 const inr = (n: number | string) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(n));
 
-export default async function Dashboard() {
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error: onboardingError } = await searchParams;
   const supabase = await createClient();
   const { data: memberships } = await supabase.from("business_members").select("business_id, businesses(name)").limit(1);
   const m = memberships?.[0];
   if (!m) {
     return (
-      <main className="mx-auto max-w-md p-6">
-        <h1 className="text-2xl font-semibold">No business yet</h1>
-        <p className="mt-2 text-slate-600">Ask a partner to add you, or create your business from the Supabase SQL editor with <code>{"select create_business('Your name');"}</code> until the onboarding screen ships.</p>
+      <main className="mx-auto max-w-md space-y-5 p-6">
+        <div>
+          <p className="text-sm font-medium uppercase tracking-wide text-ledger">Welcome to Smart Business Finance</p>
+          <h1 className="mt-2 text-2xl font-semibold">Create your business</h1>
+          <p className="mt-2 text-slate-600">Set up your business workspace to start tracking expenses, partner contributions and balances. You will be its owner.</p>
+        </div>
+        {onboardingError && <p role="alert" className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900">{onboardingError}</p>}
+        <form action={createBusinessAction} className="space-y-3">
+          <label htmlFor="businessName" className="block text-sm font-medium">Business name</label>
+          <input id="businessName" name="businessName" type="text" required maxLength={100} placeholder="e.g. Ramanaprasanth Pharma" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-ink" />
+          <button type="submit" className="w-full rounded-lg bg-ledger px-4 py-3 font-medium text-white">Create business</button>
+        </form>
+        <p className="text-xs text-slate-500">Your business workspace is private to its members. You can invite partners after setup.</p>
       </main>
     );
   }
