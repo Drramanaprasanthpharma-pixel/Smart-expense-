@@ -217,6 +217,13 @@ function ReviewCard({
   uploadedBy: string;
 }) {
   const parsed = extractedPayment(row);
+  const aiMetaValue = row.extracted_data?.ai_extraction;
+  const aiMeta = aiMetaValue && typeof aiMetaValue === "object"
+    ? aiMetaValue as Record<string, unknown>
+    : null;
+  const aiConfidence = aiMeta?.field_confidence && typeof aiMeta.field_confidence === "object"
+    ? aiMeta.field_confidence as Record<string, number>
+    : null;
   const date = parsed.paidAt?.slice(0, 10) || row.user_transaction_date || "";
   const datetime = parsed.paidAt?.slice(0, 16) || "";
   const [status, setStatus] = useState(parsed.status ?? "failed");
@@ -257,26 +264,27 @@ function ReviewCard({
         </div>
         <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Confirmation required</span>
       </div>
-      {Boolean(row.extracted_data?.ai_extraction && typeof row.extracted_data.ai_extraction === "object") && (
+      {aiMeta ? (
         <div className="mt-3 rounded-lg border border-teal-100 bg-white/80 px-3 py-2">
           <p className="text-xs font-semibold text-teal-800">
-            {((row.extracted_data.ai_extraction as Record<string, unknown>).status === "completed")
+            {aiMeta.status === "completed"
               ? "AI vision scan completed · confidence by field"
               : "AI vision scan unavailable · local OCR details shown"}
           </p>
-          {((row.extracted_data.ai_extraction as Record<string, unknown>).status === "completed") &&
-            (row.extracted_data.ai_extraction as Record<string, unknown>).field_confidence &&
+          {aiMeta.status === "completed" && aiConfidence && (
             <div className="mt-2 flex flex-wrap gap-2">
-              {Object.entries((row.extracted_data.ai_extraction as { field_confidence: Record<string, number> }).field_confidence).map(([field, score]) => (
+              {Object.entries(aiConfidence).map(([field, score]) => (
                 <span key={field} className="rounded-full bg-slate-100 px-2 py-1 text-[11px] text-slate-700">
                   {field}: {Math.round(score * 100)}%
                 </span>
               ))}
-            </div>}
-          {typeof (row.extracted_data.ai_extraction as Record<string, unknown>).error === "string" &&
-            <p className="mt-1 text-xs text-amber-800">{String((row.extracted_data.ai_extraction as Record<string, unknown>).error)}</p>}
+            </div>
+          )}
+          {typeof aiMeta.error === "string" && (
+            <p className="mt-1 text-xs text-amber-800">{aiMeta.error}</p>
+          )}
         </div>
-      )}
+      ) : null}
       {parsed.missing.length > 0 && (
         <p className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs text-amber-900">
           OCR could not confirm: {parsed.missing.join(", ")}. Correct these fields before saving.
