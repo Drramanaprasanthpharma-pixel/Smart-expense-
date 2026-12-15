@@ -55,7 +55,9 @@ function parseDate(t: string): string | undefined {
     return undefined;
   }
 
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return undefined;
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 || second > 59) return undefined;
+  const calendarDate = new Date(Date.UTC(year, month - 1, day));
+  if (calendarDate.getUTCFullYear() !== year || calendarDate.getUTCMonth() !== month - 1 || calendarDate.getUTCDate() !== day) return undefined;
   if (meridiem === "pm" && hour < 12) hour += 12;
   if (meridiem === "am" && hour === 12) hour = 0;
   const p = (n: number) => String(n).padStart(2, "0");
@@ -85,10 +87,14 @@ export function parsePaymentText(raw: string): ParsedPayment {
   const payerUpi = payerLine.match(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/i)?.[0];
   const note = text.match(/(?:Note|Message|Remarks?|Purpose)\s*:?\s*([^\n]{2,100})/i);
   const bank = text.match(/(?:Bank|Payment app|App)\s*:?\s*([A-Za-z0-9 &.-]{2,60})/i);
+  const statusSignals = [
+    /\b(failed|declined|unsuccessful|rejected|cancelled|reversed)\b/i.test(text) ? "failed" : null,
+    /\b(pending|processing|in progress|awaiting)\b/i.test(text) ? "pending" : null,
+    /\b(completed|successful|success|paid)\b/i.test(text) ? "success" : null,
+  ].filter((value): value is "failed" | "pending" | "success" => value !== null);
+  // Conflicting status words are not evidence of the payment's final state.
   const status: ParsedPayment["status"] | undefined =
-    /\b(failed|declined|unsuccessful)\b/i.test(text) ? "failed" :
-    /\b(pending|processing)\b/i.test(text) ? "pending" :
-    /\b(completed|successful|success|paid)\b/i.test(text) ? "success" : undefined;
+    statusSignals.length === 1 ? statusSignals[0] : undefined;
 
   const out: ParsedPayment = {
     amount,
