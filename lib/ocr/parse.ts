@@ -72,19 +72,27 @@ export function parsePaymentText(raw: string): ParsedPayment {
     /paytm/.test(lower) ? "paytm" : /whatsapp/.test(lower) ? "whatsapp" :
     /bank|neft|imps|rtgs/.test(lower) ? "bank" : "unknown";
 
-  const amountMatches = [...text.matchAll(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/gi)]
-    .map(match => Number(match[1].replace(/,/g, "")))
+  const currencyAmounts = [...text.matchAll(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/gi)]
+    .map(match => match[1]);
+  // OCR sometimes renders the rupee glyph as an asterisk. Accept that fallback
+  // only when it appears as a standalone amount line, not anywhere in the text.
+  const glyphFallbackAmounts = [...text.matchAll(/^\s*\*\s*([\d,]+(?:\.\d{1,2})?)\s*$/gm)]
+    .map(match => match[1]);
+  const amountMatches = [...new Set([...currencyAmounts, ...glyphFallbackAmounts])]
+    .map(value => Number(value.replace(/,/g, "")))
     .filter(amount => Number.isFinite(amount) && amount > 0);
   const amountCandidates = [...new Set(amountMatches)];
   const amount = amountCandidates.length === 1 ? amountCandidates[0] : undefined;
   const ref = text.match(/(?:UPI\s*(?:transaction\s*)?(?:ID|ref(?:erence)?(?:\s*(?:no|id)\.?)?)|UTR(?:\s*(?:no|number))?|Transaction\s*(?:ID|ref(?:erence)?(?:\s*(?:no|id)\.?)?)|RRN|Ref(?:erence)?\s*(?:ID|No\.?))\s*[:\-#]?\s*([A-Z0-9][A-Z0-9-]{5,34})/i);
   const upis = [...text.matchAll(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/gi)].map(match => match[0]);
-  const receiverLine = text.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to)[^\n]*/i)?.[0] ?? "";
-  const payerLine = text.match(/(?:paid\s+by|debited\s+from|payer|sender)[^\n]*/i)?.[0] ?? "";
-  const to = receiverLine.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to)\s*[:\-]?\s*(?:name\s*:?\s*)?([^\n@]{2,70})/i);
-  const by = payerLine.match(/(?:paid\s+by|debited\s+from|payer|sender)\s*[:\-]?\s*(?:name\s*:?\s*)?([^\n@]{2,70})/i);
-  const receiverUpi = receiverLine.match(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/i)?.[0];
-  const payerUpi = payerLine.match(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/i)?.[0];
+  const receiverBlock = text.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to|^\s*to)\s*:?[^\n]*(?:\n(?!\s*(?:from|paid\s+by|debited\s+from)\b)[^\n]*)?/im)?.[0] ?? "";
+  const payerBlock = text.match(/(?:paid\s+by|debited\s+from|payer|sender|^\s*from)\s*:?[^\n]*(?:\n(?!\s*(?:google\s+transaction|upi\s+transaction|transaction\s+id)\b)[^\n]*)?/im)?.[0] ?? "";
+  const to = receiverBlock.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to|^\s*to)\s*:?\s*(?:name\s*:?\s*)?([^\n@]{2,70})/i);
+  const by = payerBlock.match(/(?:paid\s+by|debited\s+from|payer|sender|^\s*from)\s*:?\s*(?:name\s*:?\s*)?([^\n@]{2,100})/i);
+  // Masked UPI local-parts are retained as partial identifiers, never treated as full proof.
+  const upiPattern = /[\p{L}\p{N}._*+•-]{2,}@[\p{L}]{2,}/iu;
+  const receiverUpi = receiverBlock.match(upiPattern)?.[0];
+  const payerUpi = payerBlock.match(upiPattern)?.[0];
   const note = text.match(/(?:Note|Message|Remarks?|Purpose)\s*:?\s*([^\n]{2,100})/i);
   const bank = text.match(/(?:Bank|Payment app|App)\s*:?\s*([A-Za-z0-9 &.-]{2,60})/i);
   const statusSignals = [
