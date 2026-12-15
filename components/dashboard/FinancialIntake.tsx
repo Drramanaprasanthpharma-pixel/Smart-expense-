@@ -258,65 +258,120 @@ function ReviewCard({
     });
   }
 
+  const confidenceFor = (field: string) => {
+    const score = aiConfidence?.[field];
+    return typeof score === "number" && Number.isFinite(score) ? Math.round(score * 100) + "% confidence" : null;
+  };
+  const rowClass = "grid grid-cols-[minmax(7.5rem,0.9fr)_minmax(0,1.5fr)] items-center gap-3 border-b border-slate-200/80 px-4 py-3 last:border-b-0";
+  const labelClass = "text-sm text-slate-500";
+  const inputClass = "w-full min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-medium text-slate-900 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
+  const confidenceHint = (field: string) => confidenceFor(field) ? <span className="mt-1 block text-[10px] font-normal text-slate-400">{confidenceFor(field)}</span> : null;
+
   return (
-    <article className="rounded-2xl border border-amber-200 bg-amber-50/40 p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="font-semibold text-slate-900">{row.original_filename}</p>
-          <p className="mt-1 text-xs text-slate-500">Uploaded by {uploadedBy} · {new Date(row.created_at).toLocaleString("en-IN")}</p>
+    <article className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-200 bg-slate-50 px-5 py-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="break-all text-sm font-semibold text-slate-900">{row.original_filename}</p>
+            <p className="mt-1 text-xs text-slate-500">Uploaded by {uploadedBy} · {new Date(row.created_at).toLocaleString("en-IN")}</p>
+          </div>
+          <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Review required</span>
         </div>
-        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Confirmation required</span>
+        <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Extracted amount</p>
+            <p className="mt-1 text-3xl font-bold tracking-tight text-slate-950">
+              {parsed.amount ? new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(parsed.amount) : "Amount not detected"}
+            </p>
+          </div>
+          <span className={"rounded-full px-3 py-1.5 text-xs font-semibold " + (status === "success" ? "bg-emerald-100 text-emerald-800" : status === "pending" ? "bg-amber-100 text-amber-800" : "bg-slate-200 text-slate-700")}>
+            {status === "success" ? "Successful (check proof)" : status === "pending" ? "Pending" : "Status needs review"}
+          </span>
+        </div>
       </div>
-      {aiMeta ? (
-        <div className="mt-3 rounded-lg border border-teal-100 bg-white/80 px-3 py-2">
-          <p className="text-xs font-semibold text-teal-800">
-            {aiMeta.status === "completed"
-              ? "AI vision scan completed · confidence by field"
-              : "AI vision scan unavailable · local OCR details shown"}
-          </p>
-          {aiMeta.status === "completed" && aiConfidence && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {Object.entries(aiConfidence).map(([field, score]) => (
-                <span key={field} className="rounded-full bg-slate-100 px-2 py-1 text-[11px] text-slate-700">
-                  {field}: {Math.round(score * 100)}%
-                </span>
-              ))}
-            </div>
-          )}
-          {typeof aiMeta.error === "string" && (
-            <p className="mt-1 text-xs text-amber-800">{aiMeta.error}</p>
+
+      <div className="px-5 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-bold text-slate-950">AI extracted details</h3>
+            <p className="mt-0.5 text-xs text-slate-500">Check the values against the original proof. Tap any value to edit.</p>
+          </div>
+          {aiMeta?.status === "completed" ? (
+            <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">AI vision scan</span>
+          ) : (
+            <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800">OCR / manual fallback</span>
           )}
         </div>
-      ) : null}
+      </div>
+
+      {aiMeta && typeof aiMeta.error === "string" && (
+        <p className="mx-5 mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">{aiMeta.error}</p>
+      )}
       {parsed.missing.length > 0 && (
-        <p className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs text-amber-900">
-          OCR could not confirm: {parsed.missing.join(", ")}. Correct these fields before saving.
+        <p className="mx-5 mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          Needs attention: {parsed.missing.join(", ")}. Fill in any missing values before recording.
         </p>
       )}
-      <form action={confirm} className="mt-4 grid gap-3 sm:grid-cols-2">
+
+      <form action={confirm} className="px-5 pb-5 pt-4">
         <input type="hidden" name="businessId" value={businessId} />
         <input type="hidden" name="intakeId" value={row.id} />
         <input type="hidden" name="storagePath" value={row.storage_path} />
-        <label className="text-xs font-semibold text-slate-700">Amount (₹)<input name="amount" required min="0.01" step="0.01" type="number" defaultValue={parsed.amount ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Transaction status<select name="status" value={status} onChange={event => setStatus(event.target.value as typeof status)} className={fieldClass}><option value="success">Successful</option><option value="pending">Pending / processing</option><option value="failed">Failed / rejected</option></select></label>
-        <label className="text-xs font-semibold text-slate-700">Transaction date<input name="transactionDate" required type="date" defaultValue={date} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Transaction date & time<input name="transactionDatetime" type="datetime-local" defaultValue={datetime} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Sender name<input name="senderName" defaultValue={parsed.paidBy ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Receiver name<input name="receiverName" defaultValue={parsed.paidTo ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">UPI ID / payment identifier<input name="upiId" defaultValue={parsed.upiId ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">UPI transaction ID / UTR<input name="transactionId" defaultValue={parsed.referenceId ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Google transaction ID<input name="googleTransactionId" defaultValue={parsed.googleTransactionId ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Bank / payment app<input name="bankOrApp" defaultValue={parsed.bankOrApp ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Bank account / last digits<input name="bankAccount" defaultValue={parsed.bankAccount ?? parsed.accountLast4 ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Payment source<select name="source" defaultValue={parsed.source} className={fieldClass}><option value="unknown">Other</option><option value="gpay">Google Pay</option><option value="phonepe">PhonePe</option><option value="paytm">Paytm</option><option value="whatsapp">WhatsApp</option><option value="bank">Bank app</option><option value="cash">Cash</option></select></label>
-        <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Description<input name="description" required maxLength={240} defaultValue={parsed.purpose ?? "Payment from proof"} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Notes<textarea name="notes" rows={2} defaultValue={parsed.purpose ?? ""} className={fieldClass} /></label>
-        <div className="flex flex-wrap gap-3 sm:col-span-2">
-          <button disabled={pending || status !== "success"} className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">Confirm & record</button>
-          <button formAction={reject} disabled={pending} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50">Reject proof</button>
+
+        <div className="overflow-hidden rounded-2xl border border-slate-200">
+          <div className="grid grid-cols-[minmax(7.5rem,0.9fr)_minmax(0,1.5fr)] gap-3 bg-slate-100 px-4 py-3 text-xs font-bold uppercase tracking-wider text-slate-600">
+            <span>Field</span><span>Extracted value · editable</span>
+          </div>
+          <div className={rowClass}>
+            <span className={labelClass}>Amount (₹)</span>
+            <div>
+              <input name="amount" required min="0.01" step="0.01" type="number" defaultValue={parsed.amount ?? ""} placeholder="Enter amount" className={inputClass + " text-base font-bold"} />
+              {confidenceHint("amount")}
+            </div>
+          </div>
+          <div className={rowClass}>
+            <span className={labelClass}>Status</span>
+            <select name="status" value={status} onChange={event => setStatus(event.target.value as typeof status)} className={inputClass}>
+              <option value="success">Successful</option><option value="pending">Pending / processing</option><option value="failed">Failed / rejected</option>
+            </select>
+          </div>
+          <div className={rowClass}><span className={labelClass}>Date</span><input name="transactionDate" required type="date" defaultValue={date} className={inputClass} /></div>
+          <div className={rowClass}><span className={labelClass}>Time</span><input name="transactionDatetime" type="datetime-local" defaultValue={datetime} className={inputClass} /></div>
+          <div className={rowClass}><span className={labelClass}>Receiver</span><div><input name="receiverName" defaultValue={parsed.paidTo ?? ""} placeholder="Receiver name" className={inputClass} />{confidenceHint("paidTo")}</div></div>
+          <div className={rowClass}><span className={labelClass}>Receiver UPI ID</span><div><input name="upiId" defaultValue={parsed.upiId ?? ""} placeholder="UPI ID (masked if needed)" className={inputClass} />{confidenceHint("upiId")}</div></div>
+          <div className={rowClass}><span className={labelClass}>Sender</span><div><input name="senderName" defaultValue={parsed.paidBy ?? ""} placeholder="Sender name" className={inputClass} />{confidenceHint("paidBy")}</div></div>
+          <div className={rowClass}><span className={labelClass}>Sender UPI ID</span><input name="payerUpiId" defaultValue={parsed.payerUpiId ?? ""} placeholder="Sender UPI ID" className={inputClass} /></div>
+          <div className={rowClass}><span className={labelClass}>UPI transaction ID</span><div><input name="transactionId" defaultValue={parsed.referenceId ?? ""} placeholder="UTR / UPI transaction ID" className={inputClass} />{confidenceHint("referenceId")}</div></div>
+          <div className={rowClass}><span className={labelClass}>Google transaction ID</span><input name="googleTransactionId" defaultValue={parsed.googleTransactionId ?? ""} placeholder="Google transaction ID" className={inputClass} /></div>
+          <div className={rowClass}><span className={labelClass}>Bank / app</span><div><input name="bankOrApp" defaultValue={parsed.bankOrApp ?? ""} placeholder="Bank or payment app" className={inputClass} />{confidenceHint("bankOrApp")}</div></div>
+          <div className={rowClass}><span className={labelClass}>Bank account</span><input name="bankAccount" defaultValue={parsed.bankAccount ?? parsed.accountLast4 ?? ""} placeholder="Bank name / last digits" className={inputClass} /></div>
+          <div className={rowClass}>
+            <span className={labelClass}>Payment source</span>
+            <select name="source" defaultValue={parsed.source} className={inputClass}>
+              <option value="unknown">Other</option><option value="gpay">Google Pay</option><option value="phonepe">PhonePe</option><option value="paytm">Paytm</option><option value="whatsapp">WhatsApp</option><option value="bank">Bank app</option><option value="cash">Cash</option>
+            </select>
+          </div>
+          <div className={rowClass}><span className={labelClass}>Description</span><input name="description" required maxLength={240} defaultValue={parsed.purpose ?? "Payment from proof"} className={inputClass} /></div>
+          <div className={rowClass}><span className={labelClass}>Notes</span><textarea name="notes" rows={2} defaultValue={parsed.purpose ?? ""} className={inputClass} /></div>
+        </div>
+
+        {aiConfidence && (
+          <div className="mt-4 rounded-xl bg-slate-50 px-4 py-3">
+            <p className="text-xs font-semibold text-slate-700">AI field confidence</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {Object.entries(aiConfidence).map(([field, score]) => (
+                <span key={field} className="rounded-full bg-white px-2.5 py-1 text-[11px] text-slate-600 ring-1 ring-slate-200">{field}: {Math.round(score * 100)}%</span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+          <button disabled={pending || status !== "success"} className="w-full rounded-xl bg-teal-700 px-5 py-3 text-sm font-bold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50 sm:flex-1">Confirm & record payment</button>
+          <button formAction={reject} disabled={pending} className="w-full rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50 sm:w-auto">Reject proof</button>
         </div>
       </form>
-      {message && <p role="status" className="mt-3 text-sm font-medium text-slate-700">{message}</p>}
+      {message && <p role="status" className="border-t border-slate-200 px-5 py-3 text-sm font-medium text-slate-700">{message}</p>}
     </article>
   );
 }
