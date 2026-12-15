@@ -6,7 +6,7 @@
  * separate identity protected by Row Level Security; they see nothing until they create their own
  * business or redeem an owner's invitation code.
  *
- * Turn it off (restore the normal login/registration pages) with GUEST_MODE=false.
+ * It is disabled by default. Enable it explicitly with GUEST_MODE=true; otherwise normal login/registration pages are used.
  * Prerequisite: Supabase Dashboard > Authentication > Sign In / Providers > "Allow anonymous sign-ins".
  */
 export const isGuestMode = () => process.env.GUEST_MODE === "true";
