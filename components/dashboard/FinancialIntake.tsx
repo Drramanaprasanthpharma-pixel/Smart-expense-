@@ -103,7 +103,6 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<"success" | "error">("success");
   const [intakeId, setIntakeId] = useState<string | null>(null);
-  const [storagePath, setStoragePath] = useState<string | null>(null);
   const [extracted, setExtracted] = useState<Extracted | null>(null);
   const [amount, setAmount] = useState("");
   const [receiver, setReceiver] = useState("");
