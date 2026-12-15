@@ -257,6 +257,26 @@ function ReviewCard({
         </div>
         <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Confirmation required</span>
       </div>
+      {row.extracted_data?.ai_extraction && typeof row.extracted_data.ai_extraction === "object" && (
+        <div className="mt-3 rounded-lg border border-teal-100 bg-white/80 px-3 py-2">
+          <p className="text-xs font-semibold text-teal-800">
+            {((row.extracted_data.ai_extraction as Record<string, unknown>).status === "completed")
+              ? "AI vision scan completed · confidence by field"
+              : "AI vision scan unavailable · local OCR details shown"}
+          </p>
+          {((row.extracted_data.ai_extraction as Record<string, unknown>).status === "completed") &&
+            (row.extracted_data.ai_extraction as Record<string, unknown>).field_confidence &&
+            <div className="mt-2 flex flex-wrap gap-2">
+              {Object.entries((row.extracted_data.ai_extraction as { field_confidence: Record<string, number> }).field_confidence).map(([field, score]) => (
+                <span key={field} className="rounded-full bg-slate-100 px-2 py-1 text-[11px] text-slate-700">
+                  {field}: {Math.round(score * 100)}%
+                </span>
+              ))}
+            </div>}
+          {typeof (row.extracted_data.ai_extraction as Record<string, unknown>).error === "string" &&
+            <p className="mt-1 text-xs text-amber-800">{String((row.extracted_data.ai_extraction as Record<string, unknown>).error)}</p>}
+        </div>
+      )}
       {parsed.missing.length > 0 && (
         <p className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs text-amber-900">
           OCR could not confirm: {parsed.missing.join(", ")}. Correct these fields before saving.
@@ -458,9 +478,10 @@ export default function FinancialIntake({
       }, ...current]);
       setMessageType("success");
       const aiReady = aiExtraction?.status === "completed";
+      const aiFallback = typeof aiExtraction?.error === "string" ? ` AI unavailable: ${aiExtraction.error}` : "";
       setMessage(parsed.amount
-        ? `${aiReady ? "AI scan complete" : "OCR scan complete"}: ₹${parsed.amount.toLocaleString("en-IN")} detected. Verify every field before recording.`
-        : `${aiReady ? "AI analysis" : "OCR scan"} completed. Verify or enter the payment details before recording.`);
+        ? `${aiReady ? "AI scan complete" : "OCR scan complete"}: ₹${parsed.amount.toLocaleString("en-IN")} detected. Verify every field before recording.${aiFallback}`
+        : `${aiReady ? "AI analysis" : "OCR scan"} completed. Verify or enter the payment details before recording.${aiFallback}`);
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
     } catch (error) {
