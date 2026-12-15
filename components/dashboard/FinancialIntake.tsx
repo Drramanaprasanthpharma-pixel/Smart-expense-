@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";\nimport Image from "next/image";
+import { useRef, useState } from "react";
+import Image from "next/image";
 import { createClient } from "@/lib/supabase/client";
 import { buildFinancialOcrResult } from "@/lib/financial-ocr";
 
