@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState } from "react";\nimport Image from "next/image";
 import { createClient } from "@/lib/supabase/client";
 import { buildFinancialOcrResult } from "@/lib/financial-ocr";
 
@@ -115,7 +115,7 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
   const supabase = createClient();
 
   async function selectFile(next: File | null) {
-    setFile(next); setExtracted(null); setIntakeId(null); setStoragePath(null);
+    setFile(next); setExtracted(null); setIntakeId(null);
     setMessage(""); setMessageType("success");
     setPreviewUrl(current => { if (current) URL.revokeObjectURL(current); return next && next.type.startsWith("image/") ? URL.createObjectURL(next) : ""; });
     if (!next) return;
@@ -145,7 +145,7 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
         original_filename: next.name, mime_type: next.type, file_size: next.size, status: "pending_ai_review",
       });
       if (rowError) throw new Error(`File uploaded, but the review record could not be saved: ${rowError.message}`);
-      uploadedPath = null; setIntakeId(id); setStoragePath(path);
+      uploadedPath = null; setIntakeId(id);
       await supabase.from("expense_intake_audit").insert({
         intake_id: id, business_id: businessId, actor: user.id, action: "uploaded",
         payload: { filename: next.name, mime_type: next.type, size: next.size, document_type: kind },
@@ -210,13 +210,6 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
     finally { setReviewBusy(false); }
   }
 
-  async function getScreenshotUrl() {
-    if (!storagePath) return "";
-    const { data, error } = await supabase.storage.from("screenshots").createSignedUrl(storagePath, 300);
-    if (error) throw error;
-    return data.signedUrl;
-  }
-
   const fieldClass = "mt-1 block w-full rounded-lg border border-slate-300 bg-white p-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-100";
   const labelClass = "block text-sm font-semibold text-slate-800";
   const confidence = (field: string) => extracted?.field_confidence[field] ? `${Math.round(extracted.field_confidence[field] * 100)}% confidence · OCR suggestion` : "Not detected";
@@ -229,7 +222,7 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
       {busy && <p role="status" aria-live="polite" className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">{message || "Processing…"}</p>}
       {extracted && <div className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="mb-2 font-semibold">Original uploaded evidence</h3>
-          {previewUrl ? <img src={previewUrl} alt="Original payment proof" className="max-h-[560px] w-full rounded-lg bg-white object-contain" /> :
+          {previewUrl ? <Image src={previewUrl} unoptimized alt="Original payment proof" width={1200} height={1600} className="max-h-[560px] w-full rounded-lg bg-white object-contain" /> :
             <div className="rounded-lg bg-white p-4 text-sm text-slate-600">PDF uploaded. Preview is available from the secured evidence file.</div>}
           <p className="mt-2 text-xs text-slate-500">This screenshot is evidence only; it does not independently prove settlement.</p>
         </div>
