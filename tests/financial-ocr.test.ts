@@ -51,13 +51,13 @@ UPI transaction ID: 123456789012
   });
 
   it("does not choose a final state when OCR text contains conflicting statuses", () => {
-    expect(parseFinancialText("Payment failed\\nRefund initiated successfully").transaction_status).toBeNull();
-    expect(parseFinancialText("Payment processing\\nPayment successful").transaction_status).toBeNull();
+    expect(parseFinancialText("Payment failed\nRefund initiated successfully").transaction_status).toBeNull();
+    expect(parseFinancialText("Payment processing\nPayment successful").transaction_status).toBeNull();
   });
 
   it("rejects impossible calendar dates", () => {
-    expect(parsePaymentText("Paid ₹100\\n31/02/2026").paidAt).toBeUndefined();
-    expect(parsePaymentText("Paid ₹100\\n29/02/2025").paidAt).toBeUndefined();
-    expect(parsePaymentText("Paid ₹100\\n28/02/2024").paidAt).toBe("2024-02-28T00:00:00");
+    expect(parsePaymentText("Paid ₹100\n31/02/2026").paidAt).toBeUndefined();
+    expect(parsePaymentText("Paid ₹100\n29/02/2025").paidAt).toBeUndefined();
+    expect(parsePaymentText("Paid ₹100\n28/02/2024").paidAt).toBe("2024-02-28T00:00:00");
   });
 });
