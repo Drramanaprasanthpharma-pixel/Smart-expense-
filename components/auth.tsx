@@ -38,7 +38,7 @@ type Mode = "signin" | "signup" | "forgot" | "reset";
 const actions = { signin: signInAction, signup: signUpAction, forgot: resetRequestAction, reset: updatePasswordAction };
 const labels: Record<Mode, string> = { signin: "Sign in", signup: "Create account", forgot: "Send reset link", reset: "Save new password" };
 
-export function AuthForm({ mode, notice }: { mode: Mode; notice?: string }) {
+export function AuthForm({ mode, notice, next = "/dashboard" }: { mode: Mode; notice?: string; next?: string }) {
   const [state, action, pending] = useActionState<AuthState, FormData>(actions[mode], idle);
   const left = useCountdown(state.retryUntil);
   const waiting = (state.status === "rate_limited" || (state.status === "success" && mode === "forgot")) && left > 0;
@@ -55,6 +55,7 @@ export function AuthForm({ mode, notice }: { mode: Mode; notice?: string }) {
       {showForm && (
         <form action={action} className="flex flex-col gap-3">
           {mode === "signup" && <input className={field} name="name" placeholder="Full name" autoComplete="name" required />}
+          {mode === "signin" && <input type="hidden" name="next" value={next} />}
           {mode !== "reset" && <input className={field} name="email" type="email" placeholder="Email" required autoComplete="email" defaultValue={state.email} />}
           {(mode === "signin" || mode === "signup") && (
             <input className={field} name="password" type="password" placeholder="Password" required minLength={mode === "signup" ? 8 : undefined} autoComplete={mode === "signup" ? "new-password" : "current-password"} />

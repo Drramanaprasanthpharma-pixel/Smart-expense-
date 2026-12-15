@@ -110,3 +110,16 @@ RLS is on for every table. `partner_security_settings` and `claim_outbox` are se
 ## Deploy (Vercel)
 
 Import the repo, set the variables from `.env.example`, deploy.
+
+## Automatic proof intake and team invitations (feature branch)
+
+The `feat/automatic-payment-ocr-team-review` branch adds automatic browser-side Tesseract.js OCR on file selection, with PDF.js rendering for the first three PDF pages. No OpenAI API key or paid OCR service is used. OCR values are suggestions only; blank fields mean "Not detected" and confidence numbers are pattern heuristics, not authenticity scores. A screenshot never proves settlement by itself.
+
+### Database changes
+Apply migrations `0005_team_invitations_and_intake_review.sql` and `0006_expense_intake_audit.sql` after the existing intake migration. They add one-time invitation hashes, owner-authorized invite RPCs, a three-active-member limit, review metadata, and append-only evidence audit events. They do not remove or rewrite existing financial records.
+
+### Inviting partners
+The owner creates a seven-day single-use link from the Team section. Invitees must sign in or create an account before joining. The invitation link does not bypass business membership checks or RLS. Anonymous guest dashboard access is intentionally not enabled.
+
+### Current boundary
+OCR, editing and saving a review are implemented, but this branch does not yet convert a reviewed intake into a posted expense/payment. That posting operation must capture an explicit payer and custom allocation percentages and be committed atomically with the existing `save_expense` RPC, with owner approval and duplicate checks. Until that workflow is implemented, uploads remain pending review and are excluded from financial totals. Do not manually treat the OCR status as a completed expense.

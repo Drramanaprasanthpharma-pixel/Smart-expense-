@@ -46,7 +46,11 @@ export async function resetRequestAction(_: AuthState, f: FormData): Promise<Aut
 }
 export async function signInAction(_: AuthState, f: FormData): Promise<AuthState> {
   const r = await signInCore(await client(), { email: str(f, "email"), password: str(f, "password") });
-  if (r.status === "success") redirect("/dashboard");
+  if (r.status === "success") {
+    const requestedNext = str(f, "next");
+    const safeNext = requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/dashboard";
+    redirect(safeNext);
+  }
   return r.status === "rate_limited" ? arm(r) : r;
 }
 export async function updatePasswordAction(_: AuthState, f: FormData): Promise<AuthState> {
