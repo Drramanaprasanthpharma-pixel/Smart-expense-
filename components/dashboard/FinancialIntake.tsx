@@ -267,7 +267,7 @@ function ReviewCard({
         <input type="hidden" name="intakeId" value={row.id} />
         <input type="hidden" name="storagePath" value={row.storage_path} />
         <label className="text-xs font-semibold text-slate-700">Amount (₹)<input name="amount" required min="0.01" step="0.01" type="number" defaultValue={parsed.amount ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Transaction status<select name="status" value={status} onChange={event => setStatus(event.target.value)} className={fieldClass}><option value="success">Successful</option><option value="pending">Pending / processing</option><option value="failed">Failed / rejected</option></select></label>
+        <label className="text-xs font-semibold text-slate-700">Transaction status<select name="status" value={status} onChange={event => setStatus(event.target.value as typeof status)} className={fieldClass}><option value="success">Successful</option><option value="pending">Pending / processing</option><option value="failed">Failed / rejected</option></select></label>
         <label className="text-xs font-semibold text-slate-700">Transaction date<input name="transactionDate" required type="date" defaultValue={date} className={fieldClass} /></label>
         <label className="text-xs font-semibold text-slate-700">Transaction date & time<input name="transactionDatetime" type="datetime-local" defaultValue={datetime} className={fieldClass} /></label>
         <label className="text-xs font-semibold text-slate-700">Sender name<input name="senderName" defaultValue={parsed.paidBy ?? ""} className={fieldClass} /></label>
