@@ -257,7 +257,7 @@ function ReviewCard({
         </div>
         <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Confirmation required</span>
       </div>
-      {row.extracted_data?.ai_extraction && typeof row.extracted_data.ai_extraction === "object" && (
+      {Boolean(row.extracted_data?.ai_extraction && typeof row.extracted_data.ai_extraction === "object") && (
         <div className="mt-3 rounded-lg border border-teal-100 bg-white/80 px-3 py-2">
           <p className="text-xs font-semibold text-teal-800">
             {((row.extracted_data.ai_extraction as Record<string, unknown>).status === "completed")
