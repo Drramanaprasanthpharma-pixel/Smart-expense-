@@ -8,14 +8,21 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "postinstall": "node scripts/copy-ocr-assets.mjs",
+    "predev": "node scripts/copy-ocr-assets.mjs",
+    "prebuild": "node scripts/copy-ocr-assets.mjs",
+    "test:ocr": "RUN_OCR_E2E=1 vitest run tests/ocr.e2e.test.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.47.10",
+    "@tesseract.js-data/eng": "^1.0.0",
     "next": "^15.5.29",
+    "pdfjs-dist": "^4.10.38",
     "react": "^19.2.9",
-    "react-dom": "^19.2.9"
+    "react-dom": "^19.2.9",
+    "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.7",

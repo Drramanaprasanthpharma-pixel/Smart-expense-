@@ -10,7 +10,8 @@ Shared expense, ownership and settlement tracking for business partners. Next.js
 | 2. Schema, RLS, private storage | Done and tested against PostgreSQL 16 (see `tests/db_smoke.sql`) |
 | 3. Partners, ownership, investments | Database and `record_ownership` done. UI pending |
 | 4. Expenses and custom allocations | `save_expense` RPC and allocation maths done. Entry UI pending |
-| 5. Screenshot OCR and duplicates | Parser tested (`lib/ocr/parse.ts`) and duplicate constraints done. OCR engine and upload UI pending |
+| 5. Screenshot OCR and duplicates | Done: automatic free OCR on upload, review/confirm screen, duplicate protection. See `docs/SHARED_TEAM_AUTO_OCR_V1.md` |
+| 5b. Shared team dashboard | Done: invitation-based membership, shared dashboard, audit trail, temporary guest mode (`GUEST_MODE`) |
 | 6. Partner emails | Outbox, worker (`supabase/functions/send-emails`), retries and logs written. Not yet run against live Resend |
 | 7. Settlements, reports | Settlements table and balance view done. Reversal entries, reports and exports pending |
 | 8. Android (Capacitor) | Pending. Needs the web UI first |
@@ -21,13 +22,13 @@ Nothing here is verified against a live Supabase project or Resend yet.
 ## Setup
 
 1. `cp .env.example .env.local` and fill in values. Never commit it.
-2. Create a Supabase project (region `ap-south-1`, Mumbai). Run `supabase/migrations/*.sql` in order via the SQL editor or `supabase db push`.
-3. Create your business: sign up in the app, then in the SQL editor run `select create_business('Your business');` as that user. Add partners as members.
+2. Create a Supabase project (region `ap-south-1`, Mumbai). Run `supabase/migrations/*.sql` in order via the SQL editor or `supabase db push` (including `0005_shared_team_guest_access.sql`). Turn on **Authentication > Sign In / Providers > Allow anonymous sign-ins** while `GUEST_MODE=true`.
+3. Create your business: open the app, enter your name and business name. Add partners with an invitation link from the Team page (no SQL needed).
 4. `npm install && npm run dev`
 
 ## Tests
 
-`npm test` runs the logic tests (allocation, balances, ownership, PIN, OCR parser).
+`npm test` runs the logic tests (allocation, balances, ownership, PIN, payment extraction, review rules). `npm run test:ocr` runs the real OCR engine on sample screenshots.
 Database rules: run `supabase/migrations/*.sql` on a scratch Postgres, then `tests/db_smoke.sql`.
 
 ## Authentication emails (Resend SMTP)
