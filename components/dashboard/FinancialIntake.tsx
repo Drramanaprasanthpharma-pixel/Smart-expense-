@@ -432,7 +432,6 @@ export default function FinancialIntake({
           ocr_status: parsed.missing.length ? "needs_review" : "completed",
           review_required: true,
           ai_extraction: aiExtraction,
-          raw_ocr_text: undefined,
         },
       });
       if (rowError) throw new Error(`The review record could not be saved: ${rowError.message}`);
@@ -471,7 +470,7 @@ export default function FinancialIntake({
         status: "needs_user_review",
         created_at: new Date().toISOString(),
         uploaded_by: user.id,
-        extracted_data: { ...parsed, ocr_status: parsed.missing.length ? "needs_review" : "completed" },
+        extracted_data: { ...parsed, ocr_status: parsed.missing.length ? "needs_review" : "completed", ai_extraction: aiExtraction },
         user_amount: null,
         user_notes: null,
         user_transaction_date: null,
