@@ -169,7 +169,7 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
       setReference(candidateValue(result.reference_candidates));
       setOccurredOn(result.date_candidates.length === 1 ? formatDateCandidate(result.date_candidates[0]) : "");
       setStatus(result.transaction_status ?? "");
-      setMessage(result.text.trim() ? "Reading complete. Verify every suggested field before submitting for approval." : "No readable text found. Enter the fields manually; nothing has been recorded as an expense.");
+      setMessage(result.text.trim() ? "Reading complete. Verify the suggested fields before saving your expense." : "No readable text found. Enter the details manually; nothing has been recorded yet.");
     } catch (error) {
       if (uploadedPath) await supabase.storage.from("screenshots").remove([uploadedPath]);
       if (intakeId !== id) {
@@ -204,7 +204,7 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
         payload: reviewed,
       });
       if (auditError) throw new Error(`Review was saved but its audit event could not be recorded: ${auditError.message}`);
-      setMessage("Your corrections are saved. A business owner can approve this item before it becomes a financial record.");
+      setMessage("Your corrections are saved as intake details. Choose the payer and allocation to record this expense.");
       setMessageType("success");
     } catch (error) { setMessageType("error"); setMessage(errorMessage(error)); }
     finally { setReviewBusy(false); }
@@ -214,7 +214,7 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
   const labelClass = "block text-sm font-semibold text-slate-800";
   const confidence = (field: string) => extracted?.field_confidence[field] ? `${Math.round(extracted.field_confidence[field] * 100)}% confidence · OCR suggestion` : "Not detected";
   return <section className="rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-sm">
-    <div className="mb-4"><p className="text-xs font-semibold uppercase tracking-widest text-ledger">Free on-device OCR</p><h2 className="mt-1 text-xl font-semibold text-slate-900">Upload payment proof</h2><p className="mt-1 text-sm text-slate-600">Selecting a screenshot starts private upload and automatic reading immediately. Every field remains editable and every payment requires human approval.</p></div>
+    <div className="mb-4"><p className="text-xs font-semibold uppercase tracking-widest text-ledger">Free on-device OCR</p><h2 className="mt-1 text-xl font-semibold text-slate-900">Upload payment proof</h2><p className="mt-1 text-sm text-slate-600">Selecting a screenshot starts private upload and automatic reading immediately. Every field remains editable. Each partner confirms their own expense.</p></div>
     <div className="space-y-4">
       <label className={labelClass}>Document type<select value={kind} onChange={e => setKind(e.target.value as typeof kind)} disabled={busy || !!intakeId} className={fieldClass}>{TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
       <label className={labelClass}>Choose screenshot / receipt<input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy} onChange={e => { const picked = e.target.files?.[0] ?? null; void selectFile(picked); }} className="mt-1 block w-full rounded-lg border border-dashed border-slate-300 bg-white p-3 text-sm font-normal text-slate-800 file:mr-3 file:rounded-md file:border-0 file:bg-teal-50 file:px-3 file:py-2 file:font-semibold file:text-teal-800" /><span className="mt-1 block text-xs font-normal text-slate-500">JPG, PNG, WEBP or PDF · maximum 10 MB. PDF scanning reads up to the first 3 pages.</span></label>
@@ -237,7 +237,7 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
           <label className={labelClass}>Payment status<select value={status} onChange={e=>setStatus(e.target.value)} className={fieldClass}><option value="">Not detected</option><option value="success">Successful (unverified)</option><option value="pending">Pending</option><option value="failed">Failed</option></select><span className="text-xs text-slate-500">{confidence("transaction_status")}</span></label>
           <p className="text-xs text-slate-500">Payment app / bank: {extracted.payment_app === "unknown" ? "Not detected" : extracted.payment_app}</p>
           {extracted.notes.length > 0 && <ul className="list-disc space-y-1 pl-5 text-xs text-amber-800">{extracted.notes.map((note,i)=><li key={i}>{note}</li>)}</ul>}
-          <button type="button" onClick={() => void saveReview()} disabled={reviewBusy || busy} className="w-full rounded-lg bg-ledger px-4 py-3 font-semibold text-white disabled:opacity-60">{reviewBusy ? "Saving review…" : "Save details for approval"}</button>
+          <button type="button" onClick={() => void saveReview()} disabled={reviewBusy || busy} className="w-full rounded-lg bg-ledger px-4 py-3 font-semibold text-white disabled:opacity-60">{reviewBusy ? "Saving review…" : "Save review details"}</button>
         </div>
       </div>}
       {message && !busy && <p role="status" aria-live="polite" className={`rounded-lg p-3 text-sm ${messageType === "error" ? "border border-amber-200 bg-amber-50 text-amber-900" : "border border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{message}</p>}
