@@ -9,7 +9,7 @@
  * Turn it off (restore the normal login/registration pages) with GUEST_MODE=false.
  * Prerequisite: Supabase Dashboard > Authentication > Sign In / Providers > "Allow anonymous sign-ins".
  */
-export const isGuestMode = () => process.env.GUEST_MODE !== "false";
+export const isGuestMode = () => process.env.GUEST_MODE === "true";
 
 /** Only same-site relative paths are allowed as a post-login destination (no open redirects). */
 export function safeNext(value: string | null | undefined, fallback = "/dashboard"): string {
