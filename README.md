@@ -123,3 +123,11 @@ The owner creates a seven-day single-use link from the Team section. Invitees mu
 
 ### Current boundary
 OCR, editing and saving a review are implemented, but this branch does not yet convert a reviewed intake into a posted expense/payment. That posting operation must capture an explicit payer and custom allocation percentages and be committed atomically with the existing `save_expense` RPC, with owner approval and duplicate checks. Until that workflow is implemented, uploads remain pending review and are excluded from financial totals. Do not manually treat the OCR status as a completed expense.
+
+## Partnership model decision
+
+All active business members are equal partners. There is no owner approval workflow and no special owner-only permission in the intended operating model. The database's legacy `owner` role is historical setup metadata and should not be used to gate everyday partnership actions.
+
+Target workflow: partner uploads evidence, reviews/corrects OCR, selects who paid and the allocation split, then explicitly confirms the expense. The existing `save_expense(p_business, payload)` RPC is the atomic posting path for transaction, expense, allocations, payment, journal, receipt, and notifications. Do not post an expense until partner/payer and allocation details are explicitly supplied.
+
+Current implementation status: OCR and saving a review are implemented; the end-to-end confirmation form that calls `save_expense` from the intake review is not yet implemented. Until that is added and tested, these reviewed screenshots remain intake evidence and do not affect ledger totals.
