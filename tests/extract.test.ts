@@ -107,4 +107,33 @@ describe("edge cases", () => {
   it("invalid dates are rejected", () => {
     expect(x([[95,30,"Paid to"],[95,30,"Shop"],[95,30,"31/02/2026"],[95,30,"Rs. 5"]]).paid_at).toBeUndefined();
   });
+
+  it("Google Pay receipt layout: recipient, sender UPI, amount, date/time and UPI reference", () => {
+    const receipt = L([
+      [98, 32, "Google Pay"],
+      [98, 30, "To M R DAYANAND"],
+      [98, 130, "₹9,500"],
+      [98, 30, "house rent"],
+      [98, 30, "Completed"],
+      [98, 34, "1 Nov 2026, 8:43 pm"],
+      [98, 28, "UPI transaction ID"],
+      [98, 36, "630557535736"],
+      [98, 30, "To: M R DAYANAND"],
+      [98, 32, "mr-2@okhdfcbank"],
+      [98, 32, "From: RAMANAPRASANTH GOVIN (Tamilnad Mercantile Bank)"],
+      [98, 30, "hz-1@okaxis"],
+      [98, 28, "Google transaction ID"],
+      [98, 32, "CICAgPjZ48bJXQ"],
+    ]);
+    const r = extractPaymentDetails(receipt, { engine: "t" });
+    expect(r.amount?.value).toBe("9500");
+    expect(r.payee_name?.value).toBe("M R DAYANAND");
+    expect(r.payee_upi_id?.value).toBe("mr-2@okhdfcbank");
+    expect(r.payer_upi_id?.value).toBe("hz-1@okaxis");
+    expect(r.transaction_id?.value).toBe("630557535736");
+    expect(r.paid_at?.value).toBe("2026-11-01T20:43");
+    expect(r.status?.value).toBe("success");
+    expect(r.payment_app?.value).toBe("Google Pay");
+    expect(r.source).toBe("gpay");
+  });
 });
