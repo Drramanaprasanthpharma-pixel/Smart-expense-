@@ -146,6 +146,10 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
       });
       if (rowError) throw new Error(`File uploaded, but the review record could not be saved: ${rowError.message}`);
       uploadedPath = null; setIntakeId(id); setStoragePath(path);
+      await supabase.from("expense_intake_audit").insert({
+        intake_id: id, business_id: businessId, actor: user.id, action: "uploaded",
+        payload: { filename: next.name, mime_type: next.type, size: next.size, document_type: kind },
+      });
       setMessage("Upload complete. Reading the document on this device…");
       const rawText = await readDocumentWithOcr(next, setMessage);
       const result = buildFinancialOcrResult(rawText);
@@ -153,6 +157,10 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
         extracted_data: result, status: "needs_user_review",
       }).eq("id", id).eq("business_id", businessId);
       if (updateError) throw new Error(`OCR finished but results could not be saved: ${updateError.message}`);
+      await supabase.from("expense_intake_audit").insert({
+        intake_id: id, business_id: businessId, actor: user.id, action: "ocr_saved",
+        payload: { engine: result.engine, fields_detected: Object.keys(result.field_confidence), notes: result.notes },
+      });
       setExtracted(result);
       setAmount(candidateValue(result.amount_candidates));
       setReceiver(result.receiver_name ?? "");
@@ -191,6 +199,11 @@ export default function FinancialIntake({ businessId }: { businessId: string }) 
         status: "needs_user_review",
       }).eq("id", intakeId).eq("business_id", businessId);
       if (error) throw new Error(`Could not save your review: ${error.message}`);
+      const { error: auditError } = await supabase.from("expense_intake_audit").insert({
+        intake_id: intakeId, business_id: businessId, actor: user.id, action: "review_saved",
+        payload: reviewed,
+      });
+      if (auditError) throw new Error(`Review was saved but its audit event could not be recorded: ${auditError.message}`);
       setMessage("Your corrections are saved. A business owner can approve this item before it becomes a financial record.");
       setMessageType("success");
     } catch (error) { setMessageType("error"); setMessage(errorMessage(error)); }
