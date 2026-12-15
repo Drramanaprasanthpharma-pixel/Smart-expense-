@@ -91,10 +91,29 @@ function MetricCard({
   );
 }
 
+function DashboardLoadError({ title, detail }: { title: string; detail: string }) {
+  return (
+    <main className="mx-auto max-w-xl px-5 py-16">
+      <section className="rounded-2xl border border-amber-200 bg-white p-6 shadow-sm">
+        <h1 className="text-xl font-semibold text-slate-950">{title}</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">{detail}</p>
+        <a href="/dashboard" className="mt-5 inline-flex rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800">
+          Try again
+        </a>
+      </section>
+    </main>
+  );
+}
+
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error: onboardingError } = await searchParams;
   const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+
+  if (authError) {
+    return <DashboardLoadError title="We couldn't verify your session" detail="Your sign-in could not be checked. Refresh the page or sign in again. No financial data has been changed." />;
+  }
+
   if (!user) {
     return (
       <main className="mx-auto max-w-md p-6">
@@ -104,13 +123,17 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
       </main>
     );
   }
+
   const { data: memberships, error: membershipError } = await supabase
     .from("business_members")
     .select("business_id, role, businesses(name)")
     .eq("user_id", user.id)
     .eq("is_active", true);
 
-  if (membershipError) throw new Error("Could not load your business membership.");
+  if (membershipError) {
+    return <DashboardLoadError title="We couldn't load your business" detail="Your membership could not be verified. Check the database connection and migration status, then try again. Your records are unchanged." />;
+  }
+
   const active = memberships ?? [];
   if (active.length === 0) {
     return (
@@ -140,8 +163,18 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     supabase.from("business_members").select("id, user_id, role").eq("business_id", businessId).eq("is_active", true).order("joined_at", { ascending: true }),
   ]);
 
-  const failedQuery = [balancesResult, expensesResult, transactionsResult, intakeResult, membersResult].find(result => result.error);
-  if (failedQuery?.error) throw new Error(`Could not load dashboard data: ${failedQuery.error.message}`);
+  const failedQuery = [
+    { name: "partner balances", error: balancesResult.error },
+    { name: "expenses", error: expensesResult.error },
+    { name: "transactions", error: transactionsResult.error },
+    { name: "payment evidence review queue", error: intakeResult.error },
+    { name: "team members", error: membersResult.error },
+  ].find(result => result.error);
+
+  if (failedQuery?.error) {
+    console.error(`Dashboard query failed (${failedQuery.name}):`, failedQuery.error.message);
+    return <DashboardLoadError title="Your financial dashboard couldn't load" detail={`We couldn't load ${failedQuery.name}. Check the connection and database migrations, then retry. We have not changed any financial records.`} />;
+  }
 
   const balances = (balancesResult.data ?? []) as unknown as BalanceRow[];
   const expenses = (expensesResult.data ?? []) as ExpenseRow[];
@@ -152,7 +185,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const { data: profiles, error: profilesError } = memberUserIds.length
     ? await supabase.from("profiles").select("id, full_name, email").in("id", memberUserIds)
     : { data: [], error: null };
-  if (profilesError) throw new Error(`Could not load team member profiles: ${profilesError.message}`);
+
+  if (profilesError) {
+    console.error("Dashboard profile lookup failed:", profilesError.message);
+    return <DashboardLoadError title="Your team details couldn't load" detail="We couldn't load your partner profiles. Check the database connection and access policies, then retry. Financial records remain unchanged." />;
+  }
+
   const profilesByUserId = new Map((profiles ?? []).map(profile => [profile.id, profile]));
   const members = rawMembers.map(member => ({
     ...member,
