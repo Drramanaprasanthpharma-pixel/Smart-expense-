@@ -179,6 +179,9 @@ function extractedPayment(row: IntakeRow): ParsedPayment {
       : Array.isArray(data.reference_candidates) && data.reference_candidates.length === 1
         ? String(data.reference_candidates[0])
         : undefined,
+    googleTransactionId: typeof data.googleTransactionId === "string" ? data.googleTransactionId : undefined,
+    bankAccount: typeof data.bankAccount === "string" ? data.bankAccount : undefined,
+    accountLast4: typeof data.accountLast4 === "string" ? data.accountLast4 : undefined,
     upiId: typeof data.upiId === "string"
       ? data.upiId
       : typeof data.receiver_upi_id === "string" ? data.receiver_upi_id : undefined,
@@ -301,8 +304,10 @@ function ReviewCard({
         <label className="text-xs font-semibold text-slate-700">Sender name<input name="senderName" defaultValue={parsed.paidBy ?? ""} className={fieldClass} /></label>
         <label className="text-xs font-semibold text-slate-700">Receiver name<input name="receiverName" defaultValue={parsed.paidTo ?? ""} className={fieldClass} /></label>
         <label className="text-xs font-semibold text-slate-700">UPI ID / payment identifier<input name="upiId" defaultValue={parsed.upiId ?? ""} className={fieldClass} /></label>
-        <label className="text-xs font-semibold text-slate-700">Transaction ID / UTR<input name="transactionId" defaultValue={parsed.referenceId ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">UPI transaction ID / UTR<input name="transactionId" defaultValue={parsed.referenceId ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Google transaction ID<input name="googleTransactionId" defaultValue={parsed.googleTransactionId ?? ""} className={fieldClass} /></label>
         <label className="text-xs font-semibold text-slate-700">Bank / payment app<input name="bankOrApp" defaultValue={parsed.bankOrApp ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Bank account / last digits<input name="bankAccount" defaultValue={parsed.bankAccount ?? parsed.accountLast4 ?? ""} className={fieldClass} /></label>
         <label className="text-xs font-semibold text-slate-700">Payment source<select name="source" defaultValue={parsed.source} className={fieldClass}><option value="unknown">Other</option><option value="gpay">Google Pay</option><option value="phonepe">PhonePe</option><option value="paytm">Paytm</option><option value="whatsapp">WhatsApp</option><option value="bank">Bank app</option><option value="cash">Cash</option></select></label>
         <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Description<input name="description" required maxLength={240} defaultValue={parsed.purpose ?? "Payment from proof"} className={fieldClass} /></label>
         <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Notes<textarea name="notes" rows={2} defaultValue={parsed.purpose ?? ""} className={fieldClass} /></label>
@@ -366,51 +371,65 @@ export default function FinancialIntake({
       if (duplicate.error) throw new Error("Could not verify this screenshot for duplicates.");
       if (duplicate.data) throw new Error("This payment screenshot has already been submitted.");
 
-      let parsed: ParsedPayment;
+      let parsed: ParsedPayment = {
+        source: "unknown",
+        evidence: "screenshot_unverified",
+        missing: ["amount", "status", "referenceId", "paidAt", "paidTo", "paidBy", "upiId", "bankOrApp"],
+      };
+      let ocrText = "";
+      let ocrErrorMessage: string | null = null;
       let aiExtraction: Record<string, unknown> | null = null;
+
+      // Local OCR is a helpful second opinion, not a prerequisite for AI vision.
       try {
-        const ocrText = await readDocumentWithOcr(file, setMessage);
+        ocrText = await readDocumentWithOcr(file, setMessage);
         parsed = parsePaymentText(ocrText);
-        setMessage("OCR complete. AI is analysing the screenshot and checking each field…");
-        try {
-          const aiForm = new FormData();
-          aiForm.append("file", file);
-          aiForm.append("ocrText", ocrText);
-          const aiResponse = await fetch("/api/financial-intake/interpret", { method: "POST", body: aiForm });
-          const aiPayload = await aiResponse.json() as {
-            fields?: Partial<ParsedPayment>;
-            field_confidence?: Record<string, number>;
-            model?: string;
-            error?: string;
-          };
-          if (!aiResponse.ok || !aiPayload.fields) {
-            aiExtraction = { provider: "openai", status: "unavailable", error: aiPayload.error ?? "AI extraction is not configured." };
-          } else {
-            parsed = {
-              ...parsed,
-              ...aiPayload.fields,
-              evidence: "screenshot_unverified",
-              missing: Array.isArray(aiPayload.fields.missing) ? aiPayload.fields.missing : parsed.missing,
-            };
-            aiExtraction = {
-              provider: "openai",
-              model: aiPayload.model ?? "gpt-4.1-mini",
-              status: "completed",
-              field_confidence: aiPayload.field_confidence ?? {},
-              review_required: true,
-            };
-          }
-        } catch (aiError) {
-          aiExtraction = { provider: "openai", status: "unavailable", error: errorMessage(aiError) };
-        }
       } catch (ocrError) {
-        parsed = {
-          source: "unknown",
-          evidence: "screenshot_unverified",
-          missing: ["amount", "status", "referenceId", "paidAt", "paidTo", "paidBy", "upiId", "bankOrApp"],
+        ocrErrorMessage = errorMessage(ocrError);
+      }
+
+      setMessage("Analysing the original proof with AI vision…");
+      try {
+        const aiForm = new FormData();
+        aiForm.append("file", file);
+        aiForm.append("ocrText", ocrText);
+        const aiResponse = await fetch("/api/financial-intake/interpret", { method: "POST", body: aiForm });
+        const aiPayload = await aiResponse.json() as {
+          fields?: Partial<ParsedPayment> & { googleTransactionId?: string | null; bankAccount?: string | null; accountLast4?: string | null };
+          field_confidence?: Record<string, number>;
+          model?: string;
+          error?: string;
         };
+        if (!aiResponse.ok || !aiPayload.fields) {
+          aiExtraction = { provider: "openai", status: "unavailable", error: aiPayload.error ?? "AI extraction is not configured." };
+        } else {
+          const aiFields = aiPayload.fields;
+          parsed = {
+            ...parsed,
+            ...aiFields,
+            amount: typeof aiFields.amount === "number" && aiFields.amount > 0 ? aiFields.amount : parsed.amount,
+            paidAt: typeof aiFields.paidAt === "string" && aiFields.paidAt ? aiFields.paidAt : parsed.paidAt,
+            evidence: "screenshot_unverified",
+            missing: Array.isArray(aiFields.missing) ? aiFields.missing : parsed.missing,
+          };
+          aiExtraction = {
+            provider: "openai",
+            model: aiPayload.model ?? "gpt-4.1-mini",
+            status: "completed",
+            field_confidence: aiPayload.field_confidence ?? {},
+            googleTransactionId: aiFields.googleTransactionId ?? null,
+            bankAccount: aiFields.bankAccount ?? null,
+            accountLast4: aiFields.accountLast4 ?? null,
+            review_required: true,
+          };
+        }
+      } catch (aiError) {
+        aiExtraction = { provider: "openai", status: "unavailable", error: errorMessage(aiError) };
+      }
+
+      if (ocrErrorMessage && aiExtraction?.status !== "completed") {
         setMessageType("error");
-        setMessage(`Automatic reading failed: ${errorMessage(ocrError)} The proof is saved for manual review.`);
+        setMessage(`Both automatic readers need attention. OCR: ${ocrErrorMessage}. AI: ${String(aiExtraction?.error ?? "unavailable")}. You can still enter details manually.`);
       }
 
       const id = crypto.randomUUID();

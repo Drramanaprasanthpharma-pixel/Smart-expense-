@@ -9,6 +9,9 @@ export interface ParsedPayment {
   status?: "success" | "failed" | "pending";
   source: "gpay" | "phonepe" | "paytm" | "whatsapp" | "bank" | "unknown";
   referenceId?: string;
+  googleTransactionId?: string;
+  bankAccount?: string;
+  accountLast4?: string;
   upiId?: string;
   payerUpiId?: string;
   paidTo?: string;
