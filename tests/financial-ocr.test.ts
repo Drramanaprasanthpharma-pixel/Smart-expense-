@@ -60,4 +60,30 @@ UPI transaction ID: 123456789012
     expect(parsePaymentText("Paid ₹100\n29/02/2025").paidAt).toBeUndefined();
     expect(parsePaymentText("Paid ₹100\n28/02/2024").paidAt).toBe("2024-02-28T00:00:00");
   });
+  it("extracts Google Pay details when OCR misreads the rupee glyph and labels To/From", () => {
+    const parsed = parsePaymentText(`Google Pay
+To M R Dayanand
++*eemr-2@okhdfcbank on Google Pay
+*9,500
+house rent
+Completed
+1 Nov 2026, 8:43pm
+UPI transaction ID
+630557535736
+To: MR DAYANAND
++*eemr-2@okhdfcbank on Google Pay
+From: RAMANAPRASANTH GOVIN (Tamilnad Mercantile Bank)
++*ehz-1@okaxis on Google Pay
+Google transaction ID
+CICAgPjZ48bJXQ`);
+    expect(parsed.amount).toBe(9500);
+    expect(parsed.status).toBe("success");
+    expect(parsed.paidAt).toBe("2026-11-01T20:43:00");
+    expect(parsed.paidTo).toContain("MR DAYANAND");
+    expect(parsed.paidBy).toContain("RAMANAPRASANTH GOVIN");
+    expect(parsed.upiId).toContain("@okhdfcbank");
+    expect(parsed.payerUpiId).toContain("@okaxis");
+    expect(parsed.referenceId).toBe("630557535736");
+  });
+
 });
