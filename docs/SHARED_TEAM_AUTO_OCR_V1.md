@@ -10,9 +10,9 @@
    balances, with who uploaded and who approved each one. It refreshes itself every 30 seconds while open.
 4. **Invitations.** The owner creates a one-time code or link (Team page). Only a hash is stored. Codes expire, can be revoked, and are
    rate-limited per user. Team size is capped at 4 (owner + 3) in `max_team_size()`.
-5. **No sign-in screen (temporary).** `GUEST_MODE=true` (default) silently signs each visitor in as an anonymous Supabase user.
+5. **Optional guest mode.** `GUEST_MODE=true` explicitly enables anonymous Supabase sessions; it is disabled by default.
    Opening the website grants **no** access to any business: you must create one or redeem an invitation.
-   Set `GUEST_MODE=false` to bring back `/login` and `/signup` unchanged.
+   Leave `GUEST_MODE` unset or set it to `false` to use `/login` and `/signup`.
 6. **Self-hosted free OCR.** Tesseract.js and PDF.js are npm dependencies; their engine files are copied to `public/ocr` on install/build.
    No OpenAI key, paid API or public CDN is used at runtime.
 
@@ -21,7 +21,7 @@
    It also fixes two problems that would otherwise break guest users: `profiles.email` was NOT NULL, and `save_expense` assumed every member has an email.
 2. Supabase Dashboard > Authentication > Sign In / Providers > turn on **Allow anonymous sign-ins**.
    Strongly recommended: enable CAPTCHA protection for anonymous sign-ins to limit abuse.
-3. Set `GUEST_MODE=true` (or leave unset) in Vercel. Keep service-role keys server-side only (unchanged).
+3. Keep `GUEST_MODE=false` (or unset) in Vercel for normal sign-in. Enable `GUEST_MODE=true` only if anonymous access is an intentional product decision. Keep service-role keys server-side only.
 4. First run: the owner opens the app, enters their name and business name. Partners open the invitation link.
 
 ## Security model
