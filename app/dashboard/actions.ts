@@ -18,8 +18,8 @@ export async function createBusinessAction(formData: FormData) {
     redirect("/login");
   }
 
-  // The database function uses auth.uid() to create the business and assign
-  // the signed-in user as its first owner in one transaction.
+  // The database function creates a workspace and adds the signed-in user as
+  // its first equal partner in one transaction.
   const { error } = await supabase.rpc("create_business", { p_name: name });
 
   if (error) {
