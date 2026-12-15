@@ -51,6 +51,8 @@ begin
   if exists (select 1 from business_members where business_id = v_business and user_id = auth.uid() and is_active) then
     raise exception 'You are already a member of this business';
   end if;
+  -- Serialize all acceptance attempts for a workspace before enforcing the seat cap.
+  perform 1 from businesses where id = v_business for update;
   if (select count(*) from business_members where business_id = v_business and is_active) >= 3 then
     raise exception 'This business already has three active members';
   end if;
