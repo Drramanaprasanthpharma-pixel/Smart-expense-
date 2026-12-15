@@ -22,7 +22,7 @@ Nothing here is verified against a live Supabase project or Resend yet.
 ## Setup
 
 1. `cp .env.example .env.local` and fill in values. Never commit it.
-2. Create a Supabase project (region `ap-south-1`, Mumbai). Run `supabase/migrations/*.sql` in order via the SQL editor or `supabase db push` (including `0005_shared_team_guest_access.sql`). Turn on **Authentication > Sign In / Providers > Allow anonymous sign-ins** while `GUEST_MODE=true`.
+2. Create a Supabase project (region `ap-south-1`, Mumbai). Run `supabase/migrations/*.sql` in order via the SQL editor or `supabase db push` (including `0005_shared_team_guest_access.sql`). Normal email/password sign-in is the default. Only enable **Authentication > Sign In / Providers > Allow anonymous sign-ins** if you intentionally set `GUEST_MODE=true`.
 3. Create your business: open the app, enter your name and business name. Add partners with an invitation link from the Team page (no SQL needed).
 4. `npm install && npm run dev`
 
