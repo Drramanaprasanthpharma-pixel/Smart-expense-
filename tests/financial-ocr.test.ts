@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildFinancialOcrResult, parseFinancialText } from "../lib/financial-ocr";
+import { parsePaymentText } from "../lib/ocr/parse";
 
 describe("financial payment OCR extraction", () => {
   it("extracts labeled UPI receiver, amount, status, provider, and UTR", () => {
@@ -47,5 +48,16 @@ UPI transaction ID: 123456789012
   it("recognizes pending and failed statuses", () => {
     expect(parseFinancialText("Payment Pending").transaction_status).toBe("pending");
     expect(parseFinancialText("Transaction Failed").transaction_status).toBe("failed");
+  });
+
+  it("does not choose a final state when OCR text contains conflicting statuses", () => {
+    expect(parseFinancialText("Payment failed\nRefund initiated successfully").transaction_status).toBeNull();
+    expect(parseFinancialText("Payment processing\nPayment successful").transaction_status).toBeNull();
+  });
+
+  it("rejects impossible calendar dates", () => {
+    expect(parsePaymentText("Paid ₹100\n31/02/2026").paidAt).toBeUndefined();
+    expect(parsePaymentText("Paid ₹100\n29/02/2025").paidAt).toBeUndefined();
+    expect(parsePaymentText("Paid ₹100\n28/02/2024").paidAt).toBe("2024-02-28T00:00:00");
   });
 });
