@@ -31,6 +31,8 @@ begin
     raise exception 'Only active business partners can invite members';
   end if;
   if p_expires_at <= now() or p_expires_at > now() + interval '14 days' then raise exception 'Invalid invitation expiry'; end if;
+  -- Serialize seat checks for this business to avoid simultaneous invites overbooking.
+  perform 1 from businesses where id = p_business for update;
   if (select count(*) from business_members where business_id = p_business and is_active) >= 3 then
     raise exception 'This business already has three active members';
   end if;
