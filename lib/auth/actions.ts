@@ -9,6 +9,7 @@ const COOKIE = "sbf_mail_cooldown";
 
 async function siteUrl(): Promise<string> {
   if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
   const h = await headers();
   return `${h.get("x-forwarded-proto") ?? "https"}://${h.get("x-forwarded-host") ?? h.get("host")}`;
 }
@@ -32,12 +33,16 @@ async function arm(s: AuthState): Promise<AuthState> {
 export async function signUpAction(_: AuthState, f: FormData): Promise<AuthState> {
   const b = await blocked(); if (b) return b;
   const url = await siteUrl();
-  return arm(await signUpCore(await client(), { email: str(f, "email"), password: str(f, "password"), name: str(f, "name"), redirectTo: `${url}/auth/callback?next=/dashboard` }));
+  const requestedNext = str(f, "next");
+  const safeNext = requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/dashboard";
+  return arm(await signUpCore(await client(), { email: str(f, "email"), password: str(f, "password"), name: str(f, "name"), redirectTo: `${url}/auth/callback?next=${encodeURIComponent(safeNext)}` }));
 }
 export async function resendAction(_: AuthState, f: FormData): Promise<AuthState> {
   const b = await blocked(); if (b) return { ...b, email: str(f, "email"), offerResend: true };
   const url = await siteUrl();
-  return arm(await resendCore(await client(), { email: str(f, "email"), redirectTo: `${url}/auth/callback?next=/dashboard` }));
+  const requestedNext = str(f, "next");
+  const safeNext = requestedNext.startsWith("/") && !requestedNext.startsWith("//") ? requestedNext : "/dashboard";
+  return arm(await resendCore(await client(), { email: str(f, "email"), redirectTo: `${url}/auth/callback?next=${encodeURIComponent(safeNext)}` }));
 }
 export async function resetRequestAction(_: AuthState, f: FormData): Promise<AuthState> {
   const b = await blocked(); if (b) return b;
