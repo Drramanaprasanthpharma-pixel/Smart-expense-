@@ -19,15 +19,16 @@ create table if not exists public.business_invitations (
 create index if not exists business_invitations_business_idx on public.business_invitations (business_id, created_at desc);
 alter table public.business_invitations enable row level security;
 drop policy if exists "owners list business invitations" on public.business_invitations;
-create policy "owners list business invitations" on public.business_invitations
-  for select using (exists (select 1 from public.business_members m where m.business_id = business_invitations.business_id and m.user_id = auth.uid() and m.is_active and m.role = 'owner'));
+drop policy if exists "members list business invitations" on public.business_invitations;
+create policy "members list business invitations" on public.business_invitations
+  for select using (public.is_member(business_id));
 
 create or replace function public.create_business_invitation(p_business uuid, p_token_hash text, p_expires_at timestamptz)
 returns uuid language plpgsql security definer set search_path = public as $$
 declare v_id uuid;
 begin
-  if not exists (select 1 from business_members where business_id = p_business and user_id = auth.uid() and is_active and role = 'owner') then
-    raise exception 'Only a business owner can invite members';
+  if not public.is_member(p_business) then
+    raise exception 'Only active business partners can invite members';
   end if;
   if p_expires_at <= now() or p_expires_at > now() + interval '14 days' then raise exception 'Invalid invitation expiry'; end if;
   if (select count(*) from business_members where business_id = p_business and is_active) >= 3 then
