@@ -137,7 +137,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     supabase.from("expenses").select("id, expense_no, description, amount, expense_date, transaction_id, created_at").eq("business_id", businessId).order("expense_date", { ascending: false }).limit(20),
     supabase.from("transactions").select("id, amount, source, occurred_at, status, reference_id, payer_name, payee_name").eq("business_id", businessId).order("occurred_at", { ascending: false }).limit(20),
     supabase.from("expense_intake").select("id, storage_path, original_filename, document_type, status, created_at, uploaded_by, extracted_data, user_amount, user_notes, user_transaction_date").eq("business_id", businessId).in("status", ["pending_ai_review", "needs_user_review"]).order("created_at", { ascending: false }).limit(10),
-    supabase.from("business_members").select("id, user_id, role, profiles(full_name, email)").eq("business_id", businessId).eq("is_active", true).order("joined_at", { ascending: true }),
+    supabase.from("business_members").select("id, user_id, role").eq("business_id", businessId).eq("is_active", true).order("joined_at", { ascending: true }),
   ]);
 
   const failedQuery = [balancesResult, expensesResult, transactionsResult, intakeResult, membersResult].find(result => result.error);
@@ -147,7 +147,17 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const expenses = (expensesResult.data ?? []) as ExpenseRow[];
   const transactions = (transactionsResult.data ?? []) as TransactionRow[];
   const intake = (intakeResult.data ?? []) as IntakeRow[];
-  const members = (membersResult.data ?? []) as unknown as MemberRow[];
+  const rawMembers = membersResult.data ?? [];
+  const memberUserIds = [...new Set(rawMembers.map(member => member.user_id))];
+  const { data: profiles, error: profilesError } = memberUserIds.length
+    ? await supabase.from("profiles").select("id, full_name, email").in("id", memberUserIds)
+    : { data: [], error: null };
+  if (profilesError) throw new Error(`Could not load team member profiles: ${profilesError.message}`);
+  const profilesByUserId = new Map((profiles ?? []).map(profile => [profile.id, profile]));
+  const members = rawMembers.map(member => ({
+    ...member,
+    profiles: profilesByUserId.get(member.user_id) ?? null,
+  })) as unknown as MemberRow[];
   const memberNames = Object.fromEntries(members.map(member => [
     member.user_id,
     member.profiles?.full_name || member.profiles?.email || "Team member",
