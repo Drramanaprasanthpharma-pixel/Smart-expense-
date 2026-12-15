@@ -9,8 +9,8 @@ Shared expense, ownership and settlement tracking for business partners. Next.js
 | 1. Next.js foundation, Supabase SSR auth | Done: sign-in, sign-up, session middleware, dashboard |
 | 2. Schema, RLS, private storage | Done and tested against PostgreSQL 16 (see `tests/db_smoke.sql`) |
 | 3. Partners, ownership, investments | Database and `record_ownership` done. UI pending |
-| 4. Expenses and custom allocations | `save_expense` RPC and allocation maths done. Entry UI pending |
-| 5. Screenshot OCR and duplicates | Parser tested (`lib/ocr/parse.ts`) and duplicate constraints done. OCR engine and upload UI pending |
+| 4. Expenses and custom allocations | Atomic expense/payment entry, equal allocations, and live totals implemented |
+| 5. Screenshot OCR and duplicates | On-device OCR, editable confirmation, duplicate checks, and post-confirmation cleanup implemented |
 | 6. Partner emails | Outbox, worker (`supabase/functions/send-emails`), retries and logs written. Not yet run against live Resend |
 | 7. Settlements, reports | Settlements table and balance view done. Reversal entries, reports and exports pending |
 | 8. Android (Capacitor) | Pending. Needs the web UI first |
@@ -102,6 +102,8 @@ Schedule it every minute with pg_cron + pg_net or the Supabase scheduler. Verify
 - Ownership only changes through `record_ownership` and must total 100%.
 - Duplicate payments are rejected by reference ID or screenshot hash.
 - OCR data is stored with `evidence_level = screenshot_unverified`. It is not proof of payment.
+- Only confirmed successful transactions create expenses and count as successful payments.
+- OCR intake is approved atomically with the expense and transaction; the screenshot is removed after confirmation.
 
 ## Security
 

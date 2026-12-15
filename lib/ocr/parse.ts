@@ -1,59 +1,124 @@
 /**
  * Parses raw OCR text from UPI payment screenshots.
- * A parsed screenshot is evidence only; it is not proof that a payment happened.
+ * A parsed screenshot is evidence only. It is NOT proof the payment happened,
+ * so every result is tagged "screenshot_unverified" and must be reviewed by a human.
  */
 export interface ParsedPayment {
   amount?: number;
+  amountCandidates?: number[];
   status?: "success" | "failed" | "pending";
-  source: "gpay" | "phonepe" | "paytm" | "whatsapp" | "unknown";
+  source: "gpay" | "phonepe" | "paytm" | "whatsapp" | "bank" | "unknown";
   referenceId?: string;
   upiId?: string;
   payerUpiId?: string;
   paidTo?: string;
   paidBy?: string;
-  paidAt?: string;
+  paidAt?: string; // local IST, ISO without offset
+  bankOrApp?: string;
   purpose?: string;
   evidence: "screenshot_unverified";
   missing: string[];
 }
 
 const MONTHS = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+
 function parseDate(t: string): string | undefined {
-  const m = t.match(/(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})(?:[,\s]+(?:at\s+)?(\d{1,2}):(\d{2})\s*([ap]m)?)?/i);
-  if (!m) return undefined;
-  const mon = MONTHS.indexOf(m[2].slice(0, 3).toLowerCase());
-  if (mon < 0) return undefined;
-  let h = m[4] ? parseInt(m[4], 10) : 0;
-  const mi = m[5] ? parseInt(m[5], 10) : 0;
-  const ap = m[6]?.toLowerCase();
-  if (ap === "pm" && h < 12) h += 12;
-  if (ap === "am" && h === 12) h = 0;
+  const named = t.match(/(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})(?:[,\s]+(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?/i);
+  const numeric = t.match(/(?:on\s+)?(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b(?:[,\s]+(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]m)?)?/i);
+  const iso = t.match(/(\d{4})-(\d{2})-(\d{2})(?:[,\sT]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  let year: number, month: number, day: number, hour = 0, minute = 0, second = 0, meridiem: string | undefined;
+
+  if (named) {
+    year = Number(named[3]);
+    month = MONTHS.indexOf(named[2].slice(0, 3).toLowerCase()) + 1;
+    day = Number(named[1]);
+    hour = Number(named[4] || 0);
+    minute = Number(named[5] || 0);
+    second = Number(named[6] || 0);
+    meridiem = named[7]?.toLowerCase();
+  } else if (numeric) {
+    year = Number(numeric[3].length === 2 ? `20${numeric[3]}` : numeric[3]);
+    month = Number(numeric[2]);
+    day = Number(numeric[1]);
+    hour = Number(numeric[4] || 0);
+    minute = Number(numeric[5] || 0);
+    second = Number(numeric[6] || 0);
+    meridiem = numeric[7]?.toLowerCase();
+  } else if (iso) {
+    year = Number(iso[1]);
+    month = Number(iso[2]);
+    day = Number(iso[3]);
+    hour = Number(iso[4] || 0);
+    minute = Number(iso[5] || 0);
+    second = Number(iso[6] || 0);
+  } else {
+    return undefined;
+  }
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return undefined;
+  if (meridiem === "pm" && hour < 12) hour += 12;
+  if (meridiem === "am" && hour === 12) hour = 0;
   const p = (n: number) => String(n).padStart(2, "0");
-  return `${m[3]}-${p(mon + 1)}-${p(parseInt(m[1], 10))}T${p(h)}:${p(mi)}:00`;
+  return `${year}-${p(month)}-${p(day)}T${p(hour)}:${p(minute)}:${p(second)}`;
 }
 
 export function parsePaymentText(raw: string): ParsedPayment {
-  const text = raw.replace(/\r/g, "");
+  const text = raw.replace(/\r/g, "").replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
   const lower = text.toLowerCase();
   const source: ParsedPayment["source"] =
     /google\s?pay|g\s?pay/.test(lower) ? "gpay" : /phonepe/.test(lower) ? "phonepe" :
-    /paytm/.test(lower) ? "paytm" : /whatsapp/.test(lower) ? "whatsapp" : "unknown";
-  const amt = text.match(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/i);
-  const ref = text.match(/(?:UPI\s*(?:transaction\s*)?(?:ID|Ref(?:erence)?(?:\s*(?:No|ID)\.?)?)|UTR|Transaction\s*ID|Ref(?:erence)?\s*(?:ID|No\.?))\s*[:\-]?\s*([A-Z0-9]{8,})/i);
-  const upis = [...text.matchAll(/\b[\w.\-]{2,}@[a-z]{2,}\b/gi)].map(m => m[0]);
-  const to = text.match(/(?:Paid to|Payment to|Sent to|Beneficiary|To)\s*:?\s*([^\n@]{2,60})/i);
-  const by = text.match(/(?:Paid by|Debited from|From)\s*:?\s*([^\n@]{2,60})/i);
+    /paytm/.test(lower) ? "paytm" : /whatsapp/.test(lower) ? "whatsapp" :
+    /bank|neft|imps|rtgs/.test(lower) ? "bank" : "unknown";
+
+  const amountMatches = [...text.matchAll(/(?:₹|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)/gi)]
+    .map(match => Number(match[1].replace(/,/g, "")))
+    .filter(amount => Number.isFinite(amount) && amount > 0);
+  const amountCandidates = [...new Set(amountMatches)];
+  const amount = amountCandidates.length === 1 ? amountCandidates[0] : undefined;
+  const ref = text.match(/(?:UPI\s*(?:transaction\s*)?(?:ID|ref(?:erence)?(?:\s*(?:no|id)\.?)?)|UTR(?:\s*(?:no|number))?|Transaction\s*(?:ID|ref(?:erence)?(?:\s*(?:no|id)\.?)?)|RRN|Ref(?:erence)?\s*(?:ID|No\.?))\s*[:\-#]?\s*([A-Z0-9][A-Z0-9-]{5,34})/i);
+  const upis = [...text.matchAll(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/gi)].map(match => match[0]);
+  const receiverLine = text.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to)[^\n]*/i)?.[0] ?? "";
+  const payerLine = text.match(/(?:paid\s+by|debited\s+from|payer|sender)[^\n]*/i)?.[0] ?? "";
+  const to = receiverLine.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to)\s*[:\-]?\s*(?:name\s*:?\s*)?([^\n@]{2,70})/i);
+  const by = payerLine.match(/(?:paid\s+by|debited\s+from|payer|sender)\s*[:\-]?\s*(?:name\s*:?\s*)?([^\n@]{2,70})/i);
+  const receiverUpi = receiverLine.match(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/i)?.[0];
+  const payerUpi = payerLine.match(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/i)?.[0];
   const note = text.match(/(?:Note|Message|Remarks?|Purpose)\s*:?\s*([^\n]{2,100})/i);
+  const bank = text.match(/(?:Bank|Payment app|App)\s*:?\s*([A-Za-z0-9 &.-]{2,60})/i);
   const status: ParsedPayment["status"] | undefined =
     /\b(failed|declined|unsuccessful)\b/i.test(text) ? "failed" :
     /\b(pending|processing)\b/i.test(text) ? "pending" :
     /\b(completed|successful|success|paid)\b/i.test(text) ? "success" : undefined;
+
   const out: ParsedPayment = {
-    amount: amt ? parseFloat(amt[1].replace(/,/g, "")) : undefined, status, source,
-    referenceId: ref?.[1], upiId: upis[0], payerUpiId: upis[1],
-    paidTo: to?.[1].trim(), paidBy: by?.[1].trim(), paidAt: parseDate(text),
-    purpose: note?.[1].trim(), evidence: "screenshot_unverified", missing: [],
+    amount,
+    amountCandidates,
+    status,
+    source,
+    referenceId: ref?.[1],
+    upiId: receiverUpi ?? (upis.length === 1 ? upis[0] : undefined),
+    payerUpiId: payerUpi,
+    paidTo: to?.[1].trim(),
+    paidBy: by?.[1].trim(),
+    paidAt: parseDate(text),
+    bankOrApp: bank?.[1].trim() || (
+      source === "gpay" ? "Google Pay" :
+      source === "phonepe" ? "PhonePe" :
+      source === "paytm" ? "Paytm" :
+      source === "whatsapp" ? "WhatsApp" :
+      source === "bank" ? "Bank application" : undefined
+    ),
+    purpose: note?.[1].trim(),
+    evidence: "screenshot_unverified",
+    missing: [],
   };
-  for (const k of ["amount", "referenceId", "paidAt", "paidTo"] as const) if (out[k] === undefined) out.missing.push(k);
+  if (amountCandidates.length > 1) {
+    out.missing.push("amount (multiple candidates)");
+  } else if (out.amount === undefined) {
+    out.missing.push("amount");
+  }
+  for (const k of ["status", "referenceId", "paidAt", "paidTo", "paidBy", "upiId", "bankOrApp"] as const) {
+    if (out[k] === undefined) out.missing.push(k);
+  }
   return out;
 }

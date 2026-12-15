@@ -1,9 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
-import Image from "next/image";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { buildFinancialOcrResult } from "@/lib/financial-ocr";
+import { parsePaymentText, type ParsedPayment } from "@/lib/ocr/parse";
+import { confirmIntakeAction, rejectIntakeAction } from "@/app/dashboard/finance-actions";
 
 const TYPES = [
   { value: "upi", label: "UPI payment screenshot" },
@@ -12,33 +12,77 @@ const TYPES = [
   { value: "cash_receipt", label: "Cash payment receipt" },
 ] as const;
 
-type TesseractWorker = { recognize: (image: HTMLCanvasElement | File) => Promise<{ data: { text: string } }>; terminate: () => Promise<void> };
-type TesseractApi = { createWorker: (lang: string, oem: number, options: Record<string, unknown>) => Promise<TesseractWorker> };
-type PdfDocument = { numPages: number; getPage: (n: number) => Promise<{ getViewport: (opts: { scale: number }) => { width: number; height: number }; render: (opts: { canvasContext: CanvasRenderingContext2D; viewport: { width: number; height: number } }) => { promise: Promise<void> } }> };
-type PdfApi = { getDocument: (opts: { data: ArrayBuffer }) => { promise: Promise<PdfDocument> }; GlobalWorkerOptions: { workerSrc: string } };
-declare global { interface Window { Tesseract?: TesseractApi; pdfjsLib?: PdfApi } }
+type IntakeRow = {
+  id: string;
+  storage_path: string;
+  original_filename: string;
+  document_type: string;
+  status: string;
+  created_at: string;
+  uploaded_by: string;
+  extracted_data: Record<string, unknown> | null;
+  user_amount: number | null;
+  user_notes: string | null;
+  user_transaction_date: string | null;
+};
 
-type Extracted = ReturnType<typeof buildFinancialOcrResult>;
+type TesseractWorker = {
+  recognize: (image: HTMLCanvasElement | File) => Promise<{ data: { text: string } }>;
+  terminate: () => Promise<void>;
+};
+type TesseractApi = {
+  createWorker: (lang: string, oem: number, options: Record<string, unknown>) => Promise<TesseractWorker>;
+};
+type PdfDocument = {
+  numPages: number;
+  getPage: (n: number) => Promise<{
+    getViewport: (opts: { scale: number }) => { width: number; height: number };
+    render: (opts: { canvasContext: CanvasRenderingContext2D; viewport: { width: number; height: number } }) => { promise: Promise<void> };
+  }>;
+};
+type PdfApi = {
+  getDocument: (opts: { data: ArrayBuffer }) => { promise: Promise<PdfDocument> };
+  GlobalWorkerOptions: { workerSrc: string };
+};
+declare global {
+  interface Window {
+    Tesseract?: TesseractApi;
+    pdfjsLib?: PdfApi;
+  }
+}
+
 function errorMessage(error: unknown) {
-  if (error && typeof error === "object" && "message" in error) return String(error.message);
   return error instanceof Error ? error.message : "Unexpected error. Please try again.";
 }
+
 function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(`script[data-sbf-src="${src}"]`);
-    if (existing?.dataset.loaded === "true") { resolve(); return; }
+    if (existing?.dataset.loaded === "true") {
+      resolve();
+      return;
+    }
     if (existing) {
       existing.addEventListener("load", () => resolve(), { once: true });
-      existing.addEventListener("error", () => reject(new Error("Could not load the free OCR library.")), { once: true });
+      existing.addEventListener("error", () => reject(new Error("Could not load the OCR library.")), { once: true });
       return;
     }
     const script = document.createElement("script");
-    script.src = src; script.async = true; script.dataset.sbfSrc = src;
-    script.onload = () => { script.dataset.loaded = "true"; resolve(); };
-    script.onerror = () => { script.remove(); reject(new Error("Could not load the free OCR library. Check your internet connection and retry.")); };
+    script.src = src;
+    script.async = true;
+    script.dataset.sbfSrc = src;
+    script.onload = () => {
+      script.dataset.loaded = "true";
+      resolve();
+    };
+    script.onerror = () => {
+      script.remove();
+      reject(new Error("Could not load the OCR library. Check your connection and retry."));
+    };
     document.head.appendChild(script);
   });
 }
+
 async function readDocumentWithOcr(file: File, onProgress: (message: string) => void) {
   await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
   if (!window.Tesseract) throw new Error("The OCR engine did not initialize.");
@@ -49,199 +93,385 @@ async function readDocumentWithOcr(file: File, onProgress: (message: string) => 
       corePath: "https://cdn.jsdelivr.net/npm/tesseract.js-core@5.1.1",
       langPath: "https://tessdata.projectnaptha.com/4.0.0",
       logger: (event: { status?: string; progress?: number }) => {
-        if (event.status === "recognizing text" && typeof event.progress === "number") onProgress(`Reading document… ${Math.round(event.progress * 100)}%`);
+        if (event.status === "recognizing text" && typeof event.progress === "number") {
+          onProgress(`Reading document… ${Math.round(event.progress * 100)}%`);
+        }
       },
     });
-    if (file.type === "application/pdf") {
-      onProgress("Opening PDF…");
-      await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js");
-      if (!window.pdfjsLib) throw new Error("PDF reader did not initialize.");
-      window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-      const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-      const chunks: string[] = [];
-      const pageLimit = Math.min(pdf.numPages, 3);
-      for (let pageNo = 1; pageNo <= pageLimit; pageNo++) {
-        onProgress(`Reading PDF page ${pageNo} of ${pageLimit}…`);
-        const page = await pdf.getPage(pageNo);
-        const viewport = page.getViewport({ scale: 1.6 });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("Could not prepare PDF page for reading.");
-        await page.render({ canvasContext: context, viewport }).promise;
-        const result = await worker.recognize(canvas);
-        chunks.push(result.data.text); canvas.width = 0; canvas.height = 0;
-      }
-      if (pdf.numPages > pageLimit) chunks.push(`[Only the first ${pageLimit} pages were scanned. Review remaining pages manually.]`);
-      return chunks.join("\n\n");
+    if (file.type !== "application/pdf") {
+      onProgress("Reading screenshot…");
+      const result = await worker.recognize(file);
+      return result.data.text;
     }
-    onProgress("Reading screenshot…");
-    return (await worker.recognize(file)).data.text;
-  } finally { if (worker) await worker.terminate(); }
-}
-function candidateValue(values: string[]) { return values.length === 1 ? values[0] : ""; }
-function formatDateCandidate(value: string) {
-  const dmy = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2,"0")}-${dmy[1].padStart(2,"0")}`;
-  const iso = value.match(/^\d{4}-\d{2}-\d{2}$/);
-  if (iso) return value;
-  const named = value.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?[,]?\s+(\d{4})$/);
-  if (named) {
-    const months = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
-    const month = months.indexOf(named[2].slice(0,3).toLowerCase());
-    if (month >= 0) return `${named[3]}-${String(month+1).padStart(2,"0")}-${named[1].padStart(2,"0")}`;
+
+    onProgress("Opening PDF…");
+    await loadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js");
+    if (!window.pdfjsLib) throw new Error("PDF reader did not initialize.");
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+    const chunks: string[] = [];
+    const pageLimit = Math.min(pdf.numPages, 3);
+    for (let pageNo = 1; pageNo <= pageLimit; pageNo++) {
+      onProgress(`Reading PDF page ${pageNo} of ${pageLimit}…`);
+      const page = await pdf.getPage(pageNo);
+      const viewport = page.getViewport({ scale: 1.8 });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Could not prepare the PDF page.");
+      await page.render({ canvasContext: context, viewport }).promise;
+      chunks.push((await worker.recognize(canvas)).data.text);
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    return chunks.join("\n\n");
+  } finally {
+    if (worker) await worker.terminate();
   }
-  return "";
 }
 
-export default function FinancialIntake({ businessId }: { businessId: string }) {
+async function sha256(file: File) {
+  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function normalizeDateCandidate(value: string) {
+  const dmy = value.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  const named = value.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?[,]?\s+(\d{4})$/);
+  if (named) {
+    const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const month = months.indexOf(named[2].slice(0, 3).toLowerCase());
+    if (month >= 0) return `${named[3]}-${String(month + 1).padStart(2, "0")}-${named[1].padStart(2, "0")}`;
+  }
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+}
+
+function extractedPayment(row: IntakeRow): ParsedPayment {
+  const data = row.extracted_data ?? {};
+  const amountCandidates = Array.isArray(data.amountCandidates)
+    ? data.amountCandidates.filter((item): item is number => typeof item === "number")
+    : Array.isArray(data.amount_candidates)
+      ? data.amount_candidates.map(Number).filter(Number.isFinite)
+      : undefined;
+  const status = data.status === "success" || data.status === "failed" || data.status === "pending"
+    ? data.status
+    : data.transaction_status === "success" || data.transaction_status === "failed" || data.transaction_status === "pending"
+      ? data.transaction_status
+      : undefined;
+  const source = data.source === "gpay" || data.source === "phonepe" || data.source === "paytm" ||
+    data.source === "whatsapp" || data.source === "bank"
+    ? data.source
+    : data.payment_app === "gpay" || data.payment_app === "phonepe" || data.payment_app === "paytm" ||
+      data.payment_app === "whatsapp" || data.payment_app === "bank"
+      ? data.payment_app
+      : "unknown";
+  return {
+    amount: typeof data.amount === "number"
+      ? data.amount
+      : row.user_amount ?? (amountCandidates?.length === 1 ? amountCandidates[0] : undefined),
+    amountCandidates,
+    status,
+    source,
+    referenceId: typeof data.referenceId === "string"
+      ? data.referenceId
+      : Array.isArray(data.reference_candidates) && data.reference_candidates.length === 1
+        ? String(data.reference_candidates[0])
+        : undefined,
+    upiId: typeof data.upiId === "string"
+      ? data.upiId
+      : typeof data.receiver_upi_id === "string" ? data.receiver_upi_id : undefined,
+    payerUpiId: typeof data.payerUpiId === "string"
+      ? data.payerUpiId
+      : typeof data.payer_upi_id === "string" ? data.payer_upi_id : undefined,
+    paidTo: typeof data.paidTo === "string"
+      ? data.paidTo
+      : typeof data.receiver_name === "string" ? data.receiver_name : undefined,
+    paidBy: typeof data.paidBy === "string"
+      ? data.paidBy
+      : typeof data.payer_name === "string" ? data.payer_name : undefined,
+    paidAt: typeof data.paidAt === "string"
+      ? data.paidAt
+      : Array.isArray(data.date_candidates) && data.date_candidates.length === 1
+        ? normalizeDateCandidate(String(data.date_candidates[0]))
+        : row.user_transaction_date ?? undefined,
+    bankOrApp: typeof data.bankOrApp === "string"
+      ? data.bankOrApp
+      : typeof data.payment_app === "string" && data.payment_app !== "unknown"
+        ? data.payment_app
+        : undefined,
+    purpose: typeof data.purpose === "string" ? data.purpose : row.user_notes ?? undefined,
+    evidence: "screenshot_unverified",
+    missing: Array.isArray(data.missing) ? data.missing.filter((item): item is string => typeof item === "string") : [],
+  };
+}
+
+function ReviewCard({
+  row,
+  businessId,
+  uploadedBy,
+}: {
+  row: IntakeRow;
+  businessId: string;
+  uploadedBy: string;
+}) {
+  const parsed = extractedPayment(row);
+  const date = parsed.paidAt?.slice(0, 10) || row.user_transaction_date || "";
+  const datetime = parsed.paidAt?.slice(0, 16) || "";
+  const [status, setStatus] = useState(parsed.status === "success" ? "success" : "failed");
+  const [message, setMessage] = useState("");
+  const [pending, startTransition] = useTransition();
+  const fieldClass = "mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
+
+  function confirm(formData: FormData) {
+    setMessage("");
+    startTransition(async () => {
+      try {
+        const result = await confirmIntakeAction(formData);
+        setMessage(result.message);
+      } catch (error) {
+        setMessage(errorMessage(error));
+      }
+    });
+  }
+
+  function reject(formData: FormData) {
+    setMessage("");
+    startTransition(async () => {
+      try {
+        const result = await rejectIntakeAction(formData);
+        setMessage(result.message);
+      } catch (error) {
+        setMessage(errorMessage(error));
+      }
+    });
+  }
+
+  return (
+    <article className="rounded-2xl border border-amber-200 bg-amber-50/40 p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="font-semibold text-slate-900">{row.original_filename}</p>
+          <p className="mt-1 text-xs text-slate-500">Uploaded by {uploadedBy} · {new Date(row.created_at).toLocaleString("en-IN")}</p>
+        </div>
+        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Confirmation required</span>
+      </div>
+      {parsed.missing.length > 0 && (
+        <p className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs text-amber-900">
+          OCR could not confirm: {parsed.missing.join(", ")}. Correct these fields before saving.
+        </p>
+      )}
+      <form action={confirm} className="mt-4 grid gap-3 sm:grid-cols-2">
+        <input type="hidden" name="businessId" value={businessId} />
+        <input type="hidden" name="intakeId" value={row.id} />
+        <input type="hidden" name="storagePath" value={row.storage_path} />
+        <label className="text-xs font-semibold text-slate-700">Amount (₹)<input name="amount" required min="0.01" step="0.01" type="number" defaultValue={parsed.amount ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Transaction status<select name="status" value={status} onChange={event => setStatus(event.target.value)} className={fieldClass}><option value="success">Successful</option><option value="failed">Failed / rejected</option></select></label>
+        <label className="text-xs font-semibold text-slate-700">Transaction date<input name="transactionDate" required type="date" defaultValue={date} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Transaction date & time<input name="transactionDatetime" type="datetime-local" defaultValue={datetime} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Sender name<input name="senderName" defaultValue={parsed.paidBy ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Receiver name<input name="receiverName" defaultValue={parsed.paidTo ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">UPI ID / payment identifier<input name="upiId" defaultValue={parsed.upiId ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Transaction ID / UTR<input name="transactionId" defaultValue={parsed.referenceId ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Bank / payment app<input name="bankOrApp" defaultValue={parsed.bankOrApp ?? ""} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700">Payment source<select name="source" defaultValue={parsed.source} className={fieldClass}><option value="unknown">Other</option><option value="gpay">Google Pay</option><option value="phonepe">PhonePe</option><option value="paytm">Paytm</option><option value="whatsapp">WhatsApp</option><option value="bank">Bank app</option><option value="cash">Cash</option></select></label>
+        <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Description<input name="description" required maxLength={240} defaultValue={parsed.purpose ?? "Payment from proof"} className={fieldClass} /></label>
+        <label className="text-xs font-semibold text-slate-700 sm:col-span-2">Notes<textarea name="notes" rows={2} defaultValue={parsed.purpose ?? ""} className={fieldClass} /></label>
+        <div className="flex flex-wrap gap-3 sm:col-span-2">
+          <button disabled={pending || status !== "success"} className="rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">Confirm & record</button>
+          <button formAction={reject} disabled={pending} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50">Reject proof</button>
+        </div>
+      </form>
+      {message && <p role="status" className="mt-3 text-sm font-medium text-slate-700">{message}</p>}
+    </article>
+  );
+}
+
+export default function FinancialIntake({
+  businessId,
+  initialItems,
+  memberNames,
+}: {
+  businessId: string;
+  initialItems: IntakeRow[];
+  memberNames: Record<string, string>;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<(typeof TYPES)[number]["value"]>("upi");
   const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState<"success" | "error">("success");
-  const [intakeId, setIntakeId] = useState<string | null>(null);
-  const [extracted, setExtracted] = useState<Extracted | null>(null);
-  const [amount, setAmount] = useState("");
-  const [receiver, setReceiver] = useState("");
-  const [receiverUpi, setReceiverUpi] = useState("");
-  const [payerUpi, setPayerUpi] = useState("");
-  const [reference, setReference] = useState("");
-  const [occurredOn, setOccurredOn] = useState("");
-  const [status, setStatus] = useState("");
-  const [reviewBusy, setReviewBusy] = useState(false);
-  const supabase = createClient();
+  const [items, setItems] = useState(initialItems);
 
-  async function selectFile(next: File | null) {
-    setFile(next); setExtracted(null); setIntakeId(null);
-    setMessage(""); setMessageType("success");
-    setPreviewUrl(current => { if (current) URL.revokeObjectURL(current); return next && next.type.startsWith("image/") ? URL.createObjectURL(next) : ""; });
-    if (!next) return;
-    if (next.size > 10 * 1024 * 1024) { setMessageType("error"); setMessage("File must be 10 MB or smaller."); return; }
-    if (!["image/jpeg","image/png","image/webp","application/pdf"].includes(next.type)) { setMessageType("error"); setMessage("Upload a JPG, PNG, WEBP or PDF file."); return; }
-    await uploadAndScan(next);
-  }
+  useEffect(() => setItems(initialItems), [initialItems]);
 
-  async function uploadAndScan(next: File) {
-    setBusy(true); setMessage("Uploading securely…");
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setMessageType("error");
+      setMessage("File must be 10 MB or smaller.");
+      return;
+    }
+    if (!["image/jpeg", "image/png", "image/webp", "application/pdf"].includes(file.type)) {
+      setMessageType("error");
+      setMessage("Upload a JPG, PNG, WEBP or PDF file.");
+      return;
+    }
+
+    setBusy(true);
+    setMessage("");
+    const supabase = createClient();
     let uploadedPath: string | null = null;
-    const id = crypto.randomUUID();
     try {
       const { data: { user }, error: authError } = await supabase.auth.getUser();
       if (authError || !user) throw new Error("Your session expired. Sign in again.");
-      const { error: readinessError } = await supabase.from("expense_intake").select("id").limit(1);
-      if (readinessError) {
-        if (readinessError.code === "42P01" || readinessError.message.includes("expense_intake")) throw new Error("Upload setup is not finished yet. Apply migration 0004_expense_intake.sql first.");
-        throw new Error(`Could not verify upload setup: ${readinessError.message}`);
+
+      const hash = await sha256(file);
+      const duplicate = await supabase.from("expense_intake")
+        .select("id")
+        .eq("business_id", businessId)
+        .eq("screenshot_sha256", hash)
+        .maybeSingle();
+      if (duplicate.error) throw new Error("Could not verify this screenshot for duplicates.");
+      if (duplicate.data) throw new Error("This payment screenshot has already been submitted.");
+
+      let parsed: ParsedPayment;
+      try {
+        parsed = parsePaymentText(await readDocumentWithOcr(file, setMessage));
+      } catch (ocrError) {
+        parsed = {
+          source: "unknown",
+          evidence: "screenshot_unverified",
+          missing: ["amount", "status", "referenceId", "paidAt", "paidTo", "paidBy", "upiId", "bankOrApp"],
+        };
+        setMessageType("error");
+        setMessage(`Automatic reading failed: ${errorMessage(ocrError)} The proof is saved for manual review.`);
       }
-      const path = `${businessId}/intake/${id}.${next.name.split(".").pop()?.toLowerCase() || "bin"}`;
-      const { error: uploadError } = await supabase.storage.from("screenshots").upload(path, next, { contentType: next.type, upsert: false });
+
+      const id = crypto.randomUUID();
+      const extension = file.name.split(".").pop()?.toLowerCase() || "bin";
+      const path = `${businessId}/intake/${id}.${extension}`;
+      const { error: uploadError } = await supabase.storage.from("screenshots").upload(path, file, {
+        contentType: file.type,
+        upsert: false,
+      });
       if (uploadError) throw new Error(`File upload failed: ${uploadError.message}`);
       uploadedPath = path;
+
       const { error: rowError } = await supabase.from("expense_intake").insert({
-        id, business_id: businessId, uploaded_by: user.id, document_type: kind, storage_path: path,
-        original_filename: next.name, mime_type: next.type, file_size: next.size, status: "pending_ai_review",
-      });
-      if (rowError) throw new Error(`File uploaded, but the review record could not be saved: ${rowError.message}`);
-      uploadedPath = null; setIntakeId(id);
-      await supabase.from("expense_intake_audit").insert({
-        intake_id: id, business_id: businessId, actor: user.id, action: "uploaded",
-        payload: { filename: next.name, mime_type: next.type, size: next.size, document_type: kind },
-      });
-      setMessage("Upload complete. Reading the document on this device…");
-      const rawText = await readDocumentWithOcr(next, setMessage);
-      const result = buildFinancialOcrResult(rawText);
-      const { error: updateError } = await supabase.from("expense_intake").update({
-        extracted_data: result, status: "needs_user_review",
-      }).eq("id", id).eq("business_id", businessId);
-      if (updateError) throw new Error(`OCR finished but results could not be saved: ${updateError.message}`);
-      await supabase.from("expense_intake_audit").insert({
-        intake_id: id, business_id: businessId, actor: user.id, action: "ocr_saved",
-        payload: { engine: result.engine, fields_detected: Object.keys(result.field_confidence), notes: result.notes },
-      });
-      setExtracted(result);
-      setAmount(candidateValue(result.amount_candidates));
-      setReceiver(result.receiver_name ?? "");
-      setReceiverUpi(result.receiver_upi_id ?? "");
-      setPayerUpi(result.payer_upi_id ?? "");
-      setReference(candidateValue(result.reference_candidates));
-      setOccurredOn(result.date_candidates.length === 1 ? formatDateCandidate(result.date_candidates[0]) : "");
-      setStatus(result.transaction_status ?? "");
-      setMessage(result.text.trim() ? "Reading complete. Verify the suggested fields before saving your expense." : "No readable text found. Enter the details manually; nothing has been recorded yet.");
-    } catch (error) {
-      if (uploadedPath) await supabase.storage.from("screenshots").remove([uploadedPath]);
-      if (intakeId !== id) {
-        setMessageType("error"); setMessage(errorMessage(error));
-      } else {
-        setExtracted({ ...buildFinancialOcrResult(""), notes: [errorMessage(error), "OCR was unavailable. Enter the details manually."] });
-        setMessageType("error"); setMessage(`Your file is safely uploaded, but OCR did not complete: ${errorMessage(error)}`);
-      }
-    } finally { setBusy(false); }
-  }
-
-  async function saveReview() {
-    if (!intakeId) return;
-    setReviewBusy(true); setMessage("");
-    try {
-      const { data: { user }, error: authError } = await supabase.auth.getUser();
-      if (authError || !user) throw new Error("Your session expired. Sign in again.");
-      const reviewed = {
-        amount: amount.trim() ? Number(amount) : null, receiver_name: receiver.trim() || null,
-        receiver_upi_id: receiverUpi.trim() || null, payer_upi_id: payerUpi.trim() || null,
-        transaction_reference: reference.trim() || null, transaction_date: occurredOn || null,
-        payment_status: status || null, reviewed_by: user.id, reviewed_at: new Date().toISOString(),
-      };
-      if (reviewed.amount !== null && (!Number.isFinite(reviewed.amount) || reviewed.amount <= 0)) throw new Error("Enter a valid positive amount.");
-      const { error } = await supabase.from("expense_intake").update({
-        reviewed_data: reviewed, user_amount: reviewed.amount, user_transaction_date: reviewed.transaction_date,
+        id,
+        business_id: businessId,
+        uploaded_by: user.id,
+        document_type: kind,
+        storage_path: path,
+        original_filename: file.name,
+        mime_type: file.type,
+        file_size: file.size,
         status: "needs_user_review",
-      }).eq("id", intakeId).eq("business_id", businessId);
-      if (error) throw new Error(`Could not save your review: ${error.message}`);
-      const { error: auditError } = await supabase.from("expense_intake_audit").insert({
-        intake_id: intakeId, business_id: businessId, actor: user.id, action: "review_saved",
-        payload: reviewed,
+        screenshot_sha256: hash,
+        extracted_data: {
+          ...parsed,
+          engine: "tesseract.js",
+          ocr_status: parsed.missing.length ? "needs_review" : "completed",
+          review_required: true,
+        },
       });
-      if (auditError) throw new Error(`Review was saved but its audit event could not be recorded: ${auditError.message}`);
-      setMessage("Your corrections are saved as intake details. Choose the payer and allocation to record this expense.");
+      if (rowError) throw new Error(`The review record could not be saved: ${rowError.message}`);
+      const { error: ocrAuditError } = await supabase.from("expense_intake_audit").insert({
+        intake_id: id,
+        business_id: businessId,
+        actor: user.id,
+        action: "ocr_saved",
+        payload: {
+          engine: "tesseract.js",
+          fields_detected: Object.keys(parsed).filter(key => parsed[key as keyof ParsedPayment] !== undefined),
+          notes: parsed.missing,
+        },
+      });
+      if (ocrAuditError) console.error("Could not record OCR audit:", ocrAuditError.message);
+      const { error: auditError } = await supabase.from("expense_intake_audit").insert({
+        intake_id: id,
+        business_id: businessId,
+        actor: user.id,
+        action: "uploaded",
+        payload: {
+          filename: file.name,
+          mime_type: file.type,
+          size: file.size,
+          document_type: kind,
+        },
+      });
+      if (auditError) console.error("Could not record intake upload audit:", auditError.message);
+
+      uploadedPath = null;
+      setItems(current => [{
+        id,
+        storage_path: path,
+        original_filename: file.name,
+        document_type: kind,
+        status: "needs_user_review",
+        created_at: new Date().toISOString(),
+        uploaded_by: user.id,
+        extracted_data: { ...parsed, ocr_status: parsed.missing.length ? "needs_review" : "completed" },
+        user_amount: null,
+        user_notes: null,
+        user_transaction_date: null,
+      }, ...current]);
       setMessageType("success");
-    } catch (error) { setMessageType("error"); setMessage(errorMessage(error)); }
-    finally { setReviewBusy(false); }
+      setMessage(parsed.amount
+        ? `OCR found ₹${parsed.amount.toLocaleString("en-IN")}. Verify every field before recording.`
+        : "OCR completed. Verify or enter the payment details before recording.");
+      setFile(null);
+      if (inputRef.current) inputRef.current.value = "";
+    } catch (error) {
+      if (uploadedPath) {
+        const { error: cleanupError } = await supabase.storage.from("screenshots").remove([uploadedPath]);
+        if (cleanupError) console.error("Failed intake cleanup:", cleanupError.message);
+      }
+      setMessageType("error");
+      setMessage(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
   }
 
-  const fieldClass = "mt-1 block w-full rounded-lg border border-slate-300 bg-white p-3 text-base text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-100";
-  const labelClass = "block text-sm font-semibold text-slate-800";
-  const confidence = (field: string) => extracted?.field_confidence[field] ? `${Math.round(extracted.field_confidence[field] * 100)}% confidence · OCR suggestion` : "Not detected";
-  return <section className="rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-sm">
-    <div className="mb-4"><p className="text-xs font-semibold uppercase tracking-widest text-ledger">Free on-device OCR</p><h2 className="mt-1 text-xl font-semibold text-slate-900">Upload payment proof</h2><p className="mt-1 text-sm text-slate-600">Selecting a screenshot starts private upload and automatic reading immediately. Every field remains editable. Each partner confirms their own expense.</p></div>
-    <div className="space-y-4">
-      <label className={labelClass}>Document type<select value={kind} onChange={e => setKind(e.target.value as typeof kind)} disabled={busy || !!intakeId} className={fieldClass}>{TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
-      <label className={labelClass}>Choose screenshot / receipt<input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={busy} onChange={e => { const picked = e.target.files?.[0] ?? null; void selectFile(picked); }} className="mt-1 block w-full rounded-lg border border-dashed border-slate-300 bg-white p-3 text-sm font-normal text-slate-800 file:mr-3 file:rounded-md file:border-0 file:bg-teal-50 file:px-3 file:py-2 file:font-semibold file:text-teal-800" /><span className="mt-1 block text-xs font-normal text-slate-500">JPG, PNG, WEBP or PDF · maximum 10 MB. PDF scanning reads up to the first 3 pages.</span></label>
-      {file && <p className="break-all text-xs text-slate-500">{file.name}</p>}
-      {busy && <p role="status" aria-live="polite" className="rounded-lg bg-sky-50 p-3 text-sm text-sky-900">{message || "Processing…"}</p>}
-      {extracted && <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-slate-200 bg-slate-50 p-3"><h3 className="mb-2 font-semibold">Original uploaded evidence</h3>
-          {previewUrl ? <Image src={previewUrl} unoptimized alt="Original payment proof" width={1200} height={1600} className="max-h-[560px] w-full rounded-lg bg-white object-contain" /> :
-            <div className="rounded-lg bg-white p-4 text-sm text-slate-600">PDF uploaded. Preview is available from the secured evidence file.</div>}
-          <p className="mt-2 text-xs text-slate-500">This screenshot is evidence only; it does not independently prove settlement.</p>
+  const fieldClass = "mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm text-slate-900 outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100";
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="mb-5">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Payment proof scanner</p>
+          <h2 className="mt-1 text-xl font-bold text-slate-950">Upload & verify payment</h2>
+          <p className="mt-1 text-sm leading-6 text-slate-600">OCR reads Google Pay, PhonePe, Paytm, bank and other UPI screenshots locally. Nothing is posted until you confirm it.</p>
         </div>
-        <div className="space-y-3 rounded-xl border border-slate-200 p-4">
-          <div><h3 className="font-semibold">Detected transaction details</h3><p className="text-xs text-slate-500">Not detected values are deliberately left blank. Confidence is a heuristic from the matching OCR pattern, not a probability of payment authenticity.</p></div>
-          <label className={labelClass}>Amount (₹)<input type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="Not detected" className={fieldClass}/><span className="text-xs text-slate-500">{confidence("amount")}</span></label>
-          <label className={labelClass}>Paid to / receiver name<input value={receiver} onChange={e=>setReceiver(e.target.value)} placeholder="Not detected" className={fieldClass}/><span className="text-xs text-slate-500">{confidence("receiver_name")}</span></label>
-          <label className={labelClass}>Receiver UPI ID<input value={receiverUpi} onChange={e=>setReceiverUpi(e.target.value)} placeholder="Not detected" className={fieldClass}/><span className="text-xs text-slate-500">{confidence("receiver_upi_id")}</span></label>
-          <label className={labelClass}>Payer UPI ID (optional)<input value={payerUpi} onChange={e=>setPayerUpi(e.target.value)} placeholder="Not detected" className={fieldClass}/><span className="text-xs text-slate-500">{confidence("payer_upi_id")}</span></label>
-          <label className={labelClass}>Transaction ID / UTR<input value={reference} onChange={e=>setReference(e.target.value)} placeholder="Not detected" className={fieldClass}/><span className="text-xs text-slate-500">{confidence("reference")}</span></label>
-          <label className={labelClass}>Transaction date<input type="date" value={occurredOn} onChange={e=>setOccurredOn(e.target.value)} className={fieldClass}/><span className="text-xs text-slate-500">{confidence("date")}</span></label>
-          <label className={labelClass}>Payment status<select value={status} onChange={e=>setStatus(e.target.value)} className={fieldClass}><option value="">Not detected</option><option value="success">Successful (unverified)</option><option value="pending">Pending</option><option value="failed">Failed</option></select><span className="text-xs text-slate-500">{confidence("transaction_status")}</span></label>
-          <p className="text-xs text-slate-500">Payment app / bank: {extracted.payment_app === "unknown" ? "Not detected" : extracted.payment_app}</p>
-          {extracted.notes.length > 0 && <ul className="list-disc space-y-1 pl-5 text-xs text-amber-800">{extracted.notes.map((note,i)=><li key={i}>{note}</li>)}</ul>}
-          <button type="button" onClick={() => void saveReview()} disabled={reviewBusy || busy} className="w-full rounded-lg bg-ledger px-4 py-3 font-semibold text-white disabled:opacity-60">{reviewBusy ? "Saving review…" : "Save review details"}</button>
+        <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+          <label className="text-sm font-semibold text-slate-800">Document type<select value={kind} onChange={event => setKind(event.target.value as typeof kind)} className={fieldClass}>{TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
+          <label className="text-sm font-semibold text-slate-800">Screenshot or PDF<input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required onChange={event => setFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-sm font-normal text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-teal-50 file:px-3 file:py-2 file:font-semibold file:text-teal-800" /></label>
+          <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
+            <button disabled={busy || !file} className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Reading proof…" : "Upload & scan"}</button>
+            <span className="text-xs text-slate-500">JPG, PNG, WEBP or PDF · 10 MB maximum</span>
+          </div>
+          {message && <p role="status" className={`sm:col-span-2 rounded-lg px-3 py-2.5 text-sm ${messageType === "error" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>{message}</p>}
+        </form>
+      </section>
+
+      <section>
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Review queue</p>
+            <h2 className="mt-1 text-xl font-bold text-slate-950">Confirm extracted details</h2>
+          </div>
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{items.length} pending</span>
         </div>
-      </div>}
-      {message && !busy && <p role="status" aria-live="polite" className={`rounded-lg p-3 text-sm ${messageType === "error" ? "border border-amber-200 bg-amber-50 text-amber-900" : "border border-emerald-200 bg-emerald-50 text-emerald-800"}`}>{message}</p>}
-      <p className="border-t border-slate-100 pt-3 text-xs text-slate-500">Free OCR only · no OpenAI key or paid OCR subscription · no upload is automatically posted as an expense.</p>
+        <div className="space-y-4">
+          {items.map(item => <ReviewCard key={item.id} row={item} businessId={businessId} uploadedBy={memberNames[item.uploaded_by] ?? "Team member"} />)}
+          {!items.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">No payment proofs await review.</p>}
+        </div>
+      </section>
     </div>
-  </section>;
+  );
 }
