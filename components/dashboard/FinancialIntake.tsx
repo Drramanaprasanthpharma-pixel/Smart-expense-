@@ -339,8 +339,42 @@ export default function FinancialIntake({
       if (duplicate.data) throw new Error("This payment screenshot has already been submitted.");
 
       let parsed: ParsedPayment;
+      let aiExtraction: Record<string, unknown> | null = null;
       try {
-        parsed = parsePaymentText(await readDocumentWithOcr(file, setMessage));
+        const ocrText = await readDocumentWithOcr(file, setMessage);
+        parsed = parsePaymentText(ocrText);
+        setMessage("OCR complete. AI is analysing the screenshot and checking each field…");
+        try {
+          const aiForm = new FormData();
+          aiForm.append("file", file);
+          aiForm.append("ocrText", ocrText);
+          const aiResponse = await fetch("/api/financial-intake/interpret", { method: "POST", body: aiForm });
+          const aiPayload = await aiResponse.json() as {
+            fields?: Partial<ParsedPayment>;
+            field_confidence?: Record<string, number>;
+            model?: string;
+            error?: string;
+          };
+          if (!aiResponse.ok || !aiPayload.fields) {
+            aiExtraction = { provider: "openai", status: "unavailable", error: aiPayload.error ?? "AI extraction is not configured." };
+          } else {
+            parsed = {
+              ...parsed,
+              ...aiPayload.fields,
+              evidence: "screenshot_unverified",
+              missing: Array.isArray(aiPayload.fields.missing) ? aiPayload.fields.missing : parsed.missing,
+            };
+            aiExtraction = {
+              provider: "openai",
+              model: aiPayload.model ?? "gpt-4.1-mini",
+              status: "completed",
+              field_confidence: aiPayload.field_confidence ?? {},
+              review_required: true,
+            };
+          }
+        } catch (aiError) {
+          aiExtraction = { provider: "openai", status: "unavailable", error: errorMessage(aiError) };
+        }
       } catch (ocrError) {
         parsed = {
           source: "unknown",
@@ -377,6 +411,8 @@ export default function FinancialIntake({
           engine: "tesseract.js",
           ocr_status: parsed.missing.length ? "needs_review" : "completed",
           review_required: true,
+          ai_extraction: aiExtraction,
+          raw_ocr_text: undefined,
         },
       });
       if (rowError) throw new Error(`The review record could not be saved: ${rowError.message}`);
@@ -421,9 +457,10 @@ export default function FinancialIntake({
         user_transaction_date: null,
       }, ...current]);
       setMessageType("success");
+      const aiReady = aiExtraction?.status === "completed";
       setMessage(parsed.amount
-        ? `OCR found ₹${parsed.amount.toLocaleString("en-IN")}. Verify every field before recording.`
-        : "OCR completed. Verify or enter the payment details before recording.");
+        ? `${aiReady ? "AI scan complete" : "OCR scan complete"}: ₹${parsed.amount.toLocaleString("en-IN")} detected. Verify every field before recording.`
+        : `${aiReady ? "AI analysis" : "OCR scan"} completed. Verify or enter the payment details before recording.`);
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
     } catch (error) {

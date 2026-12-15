@@ -134,3 +134,10 @@ All active business members are equal partners. There is no owner approval workf
 The intended payment workflow is: a partner uploads evidence, checks/corrects OCR results, selects the payer and allocation percentages, and confirms the expense. The existing atomic `save_expense(p_business, payload)` RPC is the posting path to preserve duplicate checks, allocations, payment records, journal entries, receipts and notifications.
 
 **Important:** the current OCR intake form saves review details only; it does not yet call `save_expense`. Until that confirmation flow is implemented and tested, uploads remain intake evidence and do not change expense or payment totals. Do not enable owner-only invite restrictions; invitation access must be aligned with the equal-partner model.
+
+
+## AI payment proof scanning
+
+The intake scanner first runs local OCR, then (when configured) sends the original image/PDF and OCR text to an authenticated server route for AI vision extraction. It extracts amount, payment status, UTR/reference, date/time, sender/receiver names, UPI identifiers, bank/app and purpose, with per-field confidence and missing-field warnings. The AI output always remains **unverified screenshot evidence** and requires the uploader to review it; it is not bank confirmation.
+
+To enable AI extraction, add `OPENAI_API_KEY` as a **server-only** environment variable in Vercel (never use a `NEXT_PUBLIC_` prefix). Optionally set `OPENAI_FINANCIAL_OCR_MODEL`; default is `gpt-4.1-mini`. API usage is billed separately by the provider. Without the key, local OCR still works and the UI clearly reports that AI is not configured. The API route requires a signed-in user, limits files to 10 MB, accepts JPG/PNG/WEBP/PDF, disables response storage, and never exposes the key to the browser.
