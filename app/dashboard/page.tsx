@@ -21,7 +21,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const active = memberships ?? [];
   if (active.length === 0) return (
     <main className="mx-auto max-w-md space-y-5 p-6">
-      <div><p className="text-sm font-medium uppercase tracking-wide text-ledger">Welcome to Smart Business Finance</p><h1 className="mt-2 text-2xl font-semibold">Create your business</h1><p className="mt-2 text-slate-600">Set up a private workspace. You become its owner and can invite up to two partners. Existing member access remains protected by Supabase authentication and Row Level Security.</p></div>
+      <div><p className="text-sm font-medium uppercase tracking-wide text-ledger">Welcome to Smart Business Finance</p><h1 className="mt-2 text-2xl font-semibold">Create your business</h1><p className="mt-2 text-slate-600">Set up a private workspace. You join as a partner and can invite other partners. Existing member access remains protected by Supabase authentication and Row Level Security.</p></div>
       {onboardingError && <p role="alert" className="rounded-lg bg-amber-100 p-3 text-sm text-amber-900">{onboardingError}</p>}
       <form action={createBusinessAction} className="space-y-3"><label htmlFor="businessName" className="block text-sm font-medium">Business name</label><input id="businessName" name="businessName" required maxLength={100} placeholder="e.g. Ramanaprasanth Pharma" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-base text-ink" /><button type="submit" className="w-full rounded-lg bg-ledger px-4 py-3 font-medium text-white">Create business</button></form>
       <p className="text-xs text-slate-500">Have an invitation link? Open it after signing in to join a team.</p>
@@ -43,8 +43,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const memberNames = new Map(memberProfiles.map(m => [m.user_id, m.profiles?.full_name || m.profiles?.email || "Team member"]));
   return (
     <main className="mx-auto max-w-5xl space-y-7 p-5 sm:p-8">
-      <header className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-ledger">Smart Business Finance</p><h1 className="mt-1 text-2xl font-bold">{businessName}</h1><p className="mt-1 text-sm text-slate-500">Shared financial overview · {memberProfiles.length} active member{memberProfiles.length===1?"":"s"}</p></div><span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">Approval required</span></header>
-      <BusinessTeam businessId={businessId} isOwner={active[0].role === "owner"} />
+      <header className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-widest text-ledger">Smart Business Finance</p><h1 className="mt-1 text-2xl font-bold">{businessName}</h1><p className="mt-1 text-sm text-slate-500">Shared financial overview · {memberProfiles.length} active member{memberProfiles.length===1?"":"s"}</p></div><span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">Equal partnership</span></header>
+      <BusinessTeam businessId={businessId} />
       <section className="grid gap-3 sm:grid-cols-3">
         <article className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">Recorded expenses</p><p className="mt-2 text-2xl font-semibold">{inr(totalExpenses)}</p></article>
         <article className="rounded-xl border border-slate-200 bg-white p-4"><p className="text-sm text-slate-500">Successful payments</p><p className="mt-2 text-2xl font-semibold">{inr(totalPayments)}</p></article>
