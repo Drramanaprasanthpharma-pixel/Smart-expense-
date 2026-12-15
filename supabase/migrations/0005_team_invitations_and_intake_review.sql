@@ -18,8 +18,9 @@ create table if not exists public.business_invitations (
 );
 create index if not exists business_invitations_business_idx on public.business_invitations (business_id, created_at desc);
 alter table public.business_invitations enable row level security;
+drop policy if exists "owners list business invitations" on public.business_invitations;
 create policy "owners list business invitations" on public.business_invitations
-  for select using (exists (select 1 from public.business_members m where m.business_id = business_id and m.user_id = auth.uid() and m.is_active and m.role = 'owner'));
+  for select using (exists (select 1 from public.business_members m where m.business_id = business_invitations.business_id and m.user_id = auth.uid() and m.is_active and m.role = 'owner'));
 
 create or replace function public.create_business_invitation(p_business uuid, p_token_hash text, p_expires_at timestamptz)
 returns uuid language plpgsql security definer set search_path = public as $$
@@ -29,6 +30,9 @@ begin
     raise exception 'Only a business owner can invite members';
   end if;
   if p_expires_at <= now() or p_expires_at > now() + interval '14 days' then raise exception 'Invalid invitation expiry'; end if;
+  if (select count(*) from business_members where business_id = p_business and is_active) >= 3 then
+    raise exception 'This business already has three active members';
+  end if;
   insert into business_invitations(business_id, token_hash, created_by, expires_at)
   values (p_business, p_token_hash, auth.uid(), p_expires_at) returning id into v_id;
   return v_id;
@@ -44,12 +48,14 @@ begin
     where token_hash = p_token_hash and accepted_at is null and revoked_at is null
     for update;
   if v_business is null or v_expiry <= now() then raise exception 'Invitation is invalid or expired'; end if;
+  if exists (select 1 from business_members where business_id = v_business and user_id = auth.uid() and is_active) then
+    raise exception 'You are already a member of this business';
+  end if;
   if (select count(*) from business_members where business_id = v_business and is_active) >= 3 then
     raise exception 'This business already has three active members';
   end if;
   insert into business_members(business_id, user_id, role)
-  values (v_business, auth.uid(), 'partner')
-  on conflict (business_id, user_id) do update set is_active = true;
+  values (v_business, auth.uid(), 'partner');
   update business_invitations set accepted_by = auth.uid(), accepted_at = now()
   where token_hash = p_token_hash;
   return v_business;
