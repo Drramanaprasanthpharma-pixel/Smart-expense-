@@ -19,13 +19,14 @@ function useCountdown(until?: number): number {
   return secondsLeft(until, now);
 }
 
-export function ResendConfirmation({ email, retryUntil }: { email: string; retryUntil?: number }) {
+export function ResendConfirmation({ email, retryUntil, next = "/dashboard" }: { email: string; retryUntil?: number; next?: string }) {
   const [state, action, pending] = useActionState(resendAction, idle);
   const until = state.retryUntil ?? retryUntil;
   const left = useCountdown(until);
   return (
     <form action={action} className="mt-4 flex flex-col gap-2">
       <input type="hidden" name="email" value={email} />
+      <input type="hidden" name="next" value={next} />
       <button className="rounded-lg border border-ledger px-4 py-3 font-medium text-ledger disabled:opacity-60" disabled={pending || left > 0}>
         {pending ? "Sending…" : left > 0 ? `Resend email in ${formatCountdown(left)}` : "Resend confirmation email"}
       </button>
@@ -55,7 +56,7 @@ export function AuthForm({ mode, notice, next = "/dashboard" }: { mode: Mode; no
       {showForm && (
         <form action={action} className="flex flex-col gap-3">
           {mode === "signup" && <input className={field} name="name" placeholder="Full name" autoComplete="name" required />}
-          {mode === "signin" && <input type="hidden" name="next" value={next} />}
+          {(mode === "signin" || mode === "signup") && <input type="hidden" name="next" value={next} />}
           {mode !== "reset" && <input className={field} name="email" type="email" placeholder="Email" required autoComplete="email" defaultValue={state.email} />}
           {(mode === "signin" || mode === "signup") && (
             <input className={field} name="password" type="password" placeholder="Password" required minLength={mode === "signup" ? 8 : undefined} autoComplete={mode === "signup" ? "new-password" : "current-password"} />
@@ -69,10 +70,10 @@ export function AuthForm({ mode, notice, next = "/dashboard" }: { mode: Mode; no
           </button>
         </form>
       )}
-      {state.offerResend && state.email && <ResendConfirmation email={state.email} retryUntil={state.retryUntil} />}
+      {state.offerResend && state.email && <ResendConfirmation email={state.email} retryUntil={state.retryUntil} next={next} />}
       <nav className="flex flex-wrap gap-4 text-sm text-ledger">
-        {mode !== "signin" && <Link href="/login">Sign in</Link>}
-        {mode !== "signup" && mode !== "reset" && <Link href="/signup">Create account</Link>}
+        {mode !== "signin" && <Link href={mode === "signup" && next !== "/dashboard" ? `/login?next=${encodeURIComponent(next)}` : "/login"}>Sign in</Link>}
+        {mode !== "signup" && mode !== "reset" && <Link href={next !== "/dashboard" ? `/signup?next=${encodeURIComponent(next)}` : "/signup"}>Create account</Link>}
         {mode !== "forgot" && mode !== "reset" && <Link href="/forgot-password">Forgot password?</Link>}
       </nav>
     </div>
