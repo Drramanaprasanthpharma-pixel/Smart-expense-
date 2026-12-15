@@ -65,3 +65,8 @@ revoke all on function public.create_business_invitation(uuid,text,timestamptz) 
 grant execute on function public.create_business_invitation(uuid,text,timestamptz) to authenticated;
 revoke all on function public.accept_business_invitation(text) from public, anon;
 grant execute on function public.accept_business_invitation(text) to authenticated;
+
+-- Bound the count check against concurrent invite claims by locking the business row.
+-- The invitation row is already locked above, while all members of the same business
+-- serialize on this business row before checking the 3-seat limit.
+
