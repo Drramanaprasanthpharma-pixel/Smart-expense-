@@ -85,9 +85,11 @@ export function parsePaymentText(raw: string): ParsedPayment {
   const amount = amountCandidates.length === 1 ? amountCandidates[0] : undefined;
   const ref = text.match(/(?:UPI\s*(?:transaction\s*)?(?:ID|ref(?:erence)?(?:\s*(?:no|id)\.?)?)|UTR(?:\s*(?:no|number))?|Transaction\s*(?:ID|ref(?:erence)?(?:\s*(?:no|id)\.?)?)|RRN|Ref(?:erence)?\s*(?:ID|No\.?))\s*[:\-#]?\s*([A-Z0-9][A-Z0-9-]{5,34})/i);
   const upis = [...text.matchAll(/\b[A-Z0-9._-]{2,}@[A-Z]{2,}\b/gi)].map(match => match[0]);
-  const receiverBlock = text.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to|^\s*to)\s*:?[^\n]*(?:\n(?!\s*(?:from|paid\s+by|debited\s+from)\b)[^\n]*)?/im)?.[0] ?? "";
+  // A labelled "To: NAME" line (the bank-registered name) is more reliable than a loose "To NAME" heading line.
+  const labelledReceiver = text.match(/^\s*to\s*:[^\n]*(?:\n(?!\s*(?:from|paid\s+by|debited\s+from)\b)[^\n]*)?/im)?.[0];
+  const receiverBlock = labelledReceiver ?? text.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to|^\s*to\b)\s*:?[^\n]*(?:\n(?!\s*(?:from|paid\s+by|debited\s+from)\b)[^\n]*)?/im)?.[0] ?? "";
   const payerBlock = text.match(/(?:paid\s+by|debited\s+from|payer|sender|^\s*from)\s*:?[^\n]*(?:\n(?!\s*(?:google\s+transaction|upi\s+transaction|transaction\s+id)\b)[^\n]*)?/im)?.[0] ?? "";
-  const to = receiverBlock.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to|^\s*to)\s*:?\s*(?:name\s*:?\s*)?([^\n@]{2,70})/i);
+  const to = receiverBlock.match(/(?:paid\s+to|payment\s+to|sent\s+to|receiver|beneficiary|credited\s+to|^\s*to\b)\s*:?\s*(?:name\s*:?\s*)?([^\n@]{2,70})/i);
   const by = payerBlock.match(/(?:paid\s+by|debited\s+from|payer|sender|^\s*from)\s*:?\s*(?:name\s*:?\s*)?([^\n@]{2,100})/i);
   // Masked UPI local-parts are retained as partial identifiers, never treated as full proof.
   const upiPattern = /[\p{L}\p{N}._*+•-]{2,}@[\p{L}]{2,}/iu;
@@ -98,7 +100,7 @@ export function parsePaymentText(raw: string): ParsedPayment {
   const statusSignals = [
     /\b(failed|declined|unsuccessful|rejected|cancelled|reversed)\b/i.test(text) ? "failed" : null,
     /\b(pending|processing|in progress|awaiting)\b/i.test(text) ? "pending" : null,
-    /\b(completed|successful|success|paid)\b/i.test(text) ? "success" : null,
+    /\b(completed|successful(?:ly)?|success|paid)\b/i.test(text) ? "success" : null,
   ].filter((value): value is "failed" | "pending" | "success" => value !== null);
   // Conflicting status words are not evidence of the payment's final state.
   const status: ParsedPayment["status"] | undefined =

@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { equalPercents } from "@/lib/allocation";
+import { isIsoDate } from "@/lib/dates";
 
 const sources = new Set(["gpay", "phonepe", "paytm", "whatsapp", "bank", "cash", "manual", "unknown"]);
 
@@ -34,8 +36,8 @@ async function equalAllocations(supabase: Awaited<ReturnType<typeof createClient
     .eq("business_id", businessId)
     .eq("is_active", true);
   if (error || !data?.length) throw new Error("Could not load active business partners.");
-  const percent = 100 / data.length;
-  return data.map(member => ({ member_id: member.id, percent }));
+  const percents = equalPercents(data.length); // totals exactly 100 (100 / 3 repeated would not)
+  return data.map((member, index) => ({ member_id: member.id, percent: percents[index] }));
 }
 
 export async function recordExpenseAction(formData: FormData) {
@@ -45,7 +47,7 @@ export async function recordExpenseAction(formData: FormData) {
   const notes = String(formData.get("notes") ?? "").trim();
   const amount = amountFrom(formData.get("amount"));
   if (!description || description.length > 240) throw new Error("Enter a description up to 240 characters.");
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(expenseDate)) throw new Error("Choose a valid expense date.");
+  if (!isIsoDate(expenseDate)) throw new Error("Choose a valid expense date.");
 
   const { supabase, memberId } = await authorizedBusiness(businessId);
   const allocations = await equalAllocations(supabase, businessId);
@@ -128,10 +130,10 @@ export async function confirmIntakeAction(formData: FormData) {
   const status = String(formData.get("status") ?? "");
   if (!intakeId || !storagePath) throw new Error("This review is no longer available.");
   if (!description || description.length > 240) throw new Error("Enter a description.");
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(transactionDate)) throw new Error("Choose a valid transaction date.");
+  if (!isIsoDate(transactionDate)) throw new Error("Choose a valid transaction date.");
   if (status !== "success") throw new Error("Only a confirmed successful payment can be recorded.");
 
-  const { supabase, userId } = await authorizedBusiness(businessId);
+  const { supabase } = await authorizedBusiness(businessId);
   const reviewed = {
     amount,
     transaction_date: transactionDate,
@@ -151,24 +153,17 @@ export async function confirmIntakeAction(formData: FormData) {
     p_reviewed: reviewed,
   });
   if (error) {
-    if (error.code === "23505") throw new Error("This transaction or screenshot was already recorded.");
-    throw new Error(error.message || "The confirmed transaction could not be saved.");
+    if (error.code === "23505") throw new Error("This transaction or screenshot was already recorded, so it was not added again.");
+    if (/no longer available/.test(error.message)) throw new Error("This review was already completed by someone else.");
+    throw new Error("The confirmed transaction could not be saved. Nothing was recorded. Please try again.");
   }
 
   const { error: deleteError } = await supabase.storage.from("screenshots").remove([storagePath]);
-  const { error: auditError } = await supabase.from("expense_intake_audit").insert({
-    intake_id: intakeId,
-    business_id: businessId,
-    actor: userId,
-    action: "approved",
-    payload: reviewed,
-  });
   revalidatePath("/dashboard");
-  if (auditError) console.error("Could not record intake approval audit:", auditError.message);
   return {
     message: deleteError
-      ? `Transaction saved. The screenshot could not be deleted automatically; it remains available for cleanup.${auditError ? " Audit logging also failed." : ""}`
-      : `Transaction saved and the uploaded screenshot was deleted.${auditError ? " Audit logging failed." : ""}`,
+      ? `Transaction saved. The screenshot could not be deleted automatically; it remains available for cleanup.`
+      : `Transaction saved and the uploaded screenshot was deleted.`,
   };
 }
 
@@ -179,25 +174,17 @@ export async function rejectIntakeAction(formData: FormData) {
   const reason = String(formData.get("reason") ?? "").trim();
   if (!intakeId || !storagePath) throw new Error("This review is no longer available.");
 
-  const { supabase, userId } = await authorizedBusiness(businessId);
+  const { supabase } = await authorizedBusiness(businessId);
   const { error } = await supabase.rpc("reject_expense_intake", {
     p_intake: intakeId,
     p_reason: reason || "Rejected after manual review",
   });
   if (error) throw new Error(error.message || "The review could not be rejected.");
   const { error: deleteError } = await supabase.storage.from("screenshots").remove([storagePath]);
-  const { error: auditError } = await supabase.from("expense_intake_audit").insert({
-    intake_id: intakeId,
-    business_id: businessId,
-    actor: userId,
-    action: "rejected",
-    payload: { reason: reason || "Rejected after manual review" },
-  });
   revalidatePath("/dashboard");
-  if (auditError) console.error("Could not record intake rejection audit:", auditError.message);
   return {
     message: deleteError
-      ? `Review rejected. The screenshot could not be deleted automatically.${auditError ? " Audit logging also failed." : ""}`
-      : `Review rejected and the uploaded screenshot was deleted.${auditError ? " Audit logging failed." : ""}`,
+      ? `Review rejected. The screenshot could not be deleted automatically.`
+      : `Review rejected and the uploaded screenshot was deleted.`,
   };
 }

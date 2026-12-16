@@ -46,7 +46,10 @@ type IntakeRow = {
   user_amount: number | null;
   user_notes: string | null;
   user_transaction_date: string | null;
+  review_reasons: { code: string; field?: string; detail?: string; confidence?: number; required?: number }[] | null;
 };
+type SummaryRow = { recorded_expenses: number | string; successful_payments: number | string; outgoing_payments: number | string; pending_reviews: number | string };
+type ApprovedIntakeRow = { approved_expense_id: string; resolution: string | null; uploaded_by: string; reviewed_by: string | null };
 
 const inr = (value: number | string) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(value));
@@ -132,15 +135,18 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
   const businessId = active[0].business_id;
   const businessName = (active[0].businesses as unknown as { name: string } | null)?.name ?? "Your business";
-  const [balancesResult, expensesResult, transactionsResult, intakeResult, membersResult] = await Promise.all([
+  const [balancesResult, expensesResult, transactionsResult, intakeResult, membersResult, summaryResult, approvedResult] = await Promise.all([
     supabase.from("partner_balances").select("member_id, net").eq("business_id", businessId),
     supabase.from("expenses").select("id, expense_no, description, amount, expense_date, transaction_id, created_at").eq("business_id", businessId).order("expense_date", { ascending: false }).limit(20),
     supabase.from("transactions").select("id, amount, source, occurred_at, status, reference_id, payer_name, payee_name").eq("business_id", businessId).order("occurred_at", { ascending: false }).limit(20),
-    supabase.from("expense_intake").select("id, storage_path, original_filename, document_type, status, created_at, uploaded_by, extracted_data, user_amount, user_notes, user_transaction_date").eq("business_id", businessId).in("status", ["pending_ai_review", "needs_user_review"]).order("created_at", { ascending: false }).limit(10),
+    supabase.from("expense_intake").select("id, storage_path, original_filename, document_type, status, created_at, uploaded_by, extracted_data, user_amount, user_notes, user_transaction_date, review_reasons").eq("business_id", businessId).in("status", ["pending_ai_review", "needs_user_review"]).order("created_at", { ascending: false }).limit(10),
     supabase.from("business_members").select("id, user_id, role").eq("business_id", businessId).eq("is_active", true).order("joined_at", { ascending: true }),
+    // Totals come from the database over ALL records, never from the few rows shown in the lists below.
+    supabase.from("business_financial_summary").select("recorded_expenses, successful_payments, outgoing_payments, pending_reviews").eq("business_id", businessId).maybeSingle(),
+    supabase.from("expense_intake").select("approved_expense_id, resolution, uploaded_by, reviewed_by").eq("business_id", businessId).eq("status", "approved").order("reviewed_at", { ascending: false }).limit(60),
   ]);
 
-  const failedQuery = [balancesResult, expensesResult, transactionsResult, intakeResult, membersResult].find(result => result.error);
+  const failedQuery = [balancesResult, expensesResult, transactionsResult, intakeResult, membersResult, summaryResult, approvedResult].find(result => result.error);
   if (failedQuery?.error) throw new Error(`Could not load dashboard data: ${failedQuery.error.message}`);
 
   const balances = (balancesResult.data ?? []) as unknown as BalanceRow[];
@@ -163,14 +169,26 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     member.profiles?.full_name || member.profiles?.email || "Team member",
   ]));
 
-  const recordedExpenses = expenses.reduce((sum, expense) => sum + Number(expense.amount), 0);
-  const successfulPayments = transactions.filter(transaction => transaction.status === "success").reduce((sum, transaction) => sum + Number(transaction.amount), 0);
-  const outgoingPayments = transactions.filter(transaction => transaction.status === "success" || transaction.status === "pending").reduce((sum, transaction) => sum + Number(transaction.amount), 0);
+  const summary = (summaryResult.data ?? null) as SummaryRow | null;
+  const recordedExpenses = Number(summary?.recorded_expenses ?? 0);
+  const successfulPayments = Number(summary?.successful_payments ?? 0);
+  const outgoingPayments = Number(summary?.outgoing_payments ?? 0);
+  const pendingReviews = Number(summary?.pending_reviews ?? 0);
+  const approvedByExpense = new Map(((approvedResult.data ?? []) as ApprovedIntakeRow[]).map(row => [row.approved_expense_id, row]));
+  const expenseByTransaction = new Map(expenses.filter(expense => expense.transaction_id).map(expense => [expense.transaction_id as string, expense.id]));
+  const provenance = (transactionId: string) => {
+    const proof = approvedByExpense.get(expenseByTransaction.get(transactionId) ?? "");
+    if (!proof) return "";
+    const uploader = memberNames[proof.uploaded_by] ?? "Team member";
+    return proof.resolution === "auto_recorded"
+      ? ` · Auto-recorded from ${uploader}'s upload`
+      : ` · Uploaded by ${uploader}, confirmed by ${memberNames[proof.reviewed_by ?? ""] ?? "Team member"}`;
+  };
 
   const transactionRows = transactions.map(transaction => ({
     id: `transaction-${transaction.id}`,
     title: transaction.payee_name || sourceLabels[transaction.source] || "Payment",
-    subtitle: `${sourceLabels[transaction.source] || "Other"} · ${transaction.reference_id || "No reference"}`,
+    subtitle: `${sourceLabels[transaction.source] || "Other"} · ${transaction.reference_id || "No reference"}${provenance(transaction.id)}`,
     amount: Number(transaction.amount),
     date: transaction.occurred_at || "",
     status: transaction.status,
@@ -217,7 +235,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.22em] text-teal-300">Financial overview</p>
               <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">Good to see you.</h1>
-              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">Every total is calculated from confirmed records shared by your active business partners.</p>
+              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-300">Every total is calculated from recorded transactions shared by your active business partners. Uploads that need review are never counted.</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 backdrop-blur">
               <p className="text-xs text-slate-400">Last refreshed</p>
@@ -231,9 +249,9 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </div>
 
         <section className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard label="Recorded expenses" value={inr(recordedExpenses)} detail="From confirmed expenses" accent="teal" />
-          <MetricCard label="Successful payments" value={inr(successfulPayments)} detail="Verified transactions" accent="blue" />
-          <MetricCard label="Pending reviews" value={String(intake.length)} detail={intake.length ? "Needs confirmation" : "All caught up"} accent="amber" />
+          <MetricCard label="Recorded expenses" value={inr(recordedExpenses)} detail="All recorded expenses" accent="teal" />
+          <MetricCard label="Successful payments" value={inr(successfulPayments)} detail="Recorded successful transactions" accent="blue" />
+          <MetricCard label="Pending reviews" value={String(pendingReviews)} detail={pendingReviews ? "Awaiting correction · not counted" : "All caught up"} accent="amber" />
           <MetricCard label="Outgoing payments" value={inr(outgoingPayments)} detail="Successful + pending" accent="slate" />
         </section>
 

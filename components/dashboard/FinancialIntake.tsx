@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { parsePaymentText, type ParsedPayment } from "@/lib/ocr/parse";
 import { confirmIntakeAction, rejectIntakeAction } from "@/app/dashboard/finance-actions";
+import { buildOcrMetadata, failedOcrMetadata, type OcrLine } from "@/lib/ocr/confidence";
+import { describeReason, type IntakeReason } from "@/lib/intake-reasons";
 
 const TYPES = [
   { value: "upi", label: "UPI payment screenshot" },
@@ -24,10 +27,11 @@ type IntakeRow = {
   user_amount: number | null;
   user_notes: string | null;
   user_transaction_date: string | null;
+  review_reasons?: IntakeReason[] | null;
 };
 
 type TesseractWorker = {
-  recognize: (image: HTMLCanvasElement | File) => Promise<{ data: { text: string } }>;
+  recognize: (image: HTMLCanvasElement | File) => Promise<{ data: { text: string; lines?: { text: string; confidence: number }[] } }>;
   terminate: () => Promise<void>;
 };
 type TesseractApi = {
@@ -83,7 +87,7 @@ function loadScript(src: string): Promise<void> {
   });
 }
 
-async function readDocumentWithOcr(file: File, onProgress: (message: string) => void) {
+async function readDocumentWithOcr(file: File, onProgress: (message: string) => void): Promise<{ text: string; lines: OcrLine[] }> {
   await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
   if (!window.Tesseract) throw new Error("The OCR engine did not initialize.");
   let worker: TesseractWorker | null = null;
@@ -101,7 +105,7 @@ async function readDocumentWithOcr(file: File, onProgress: (message: string) => 
     if (file.type !== "application/pdf") {
       onProgress("Reading screenshot…");
       const result = await worker.recognize(file);
-      return result.data.text;
+      return { text: result.data.text, lines: (result.data.lines ?? []).map(l => ({ text: l.text, confidence: l.confidence })) };
     }
 
     onProgress("Opening PDF…");
@@ -110,6 +114,7 @@ async function readDocumentWithOcr(file: File, onProgress: (message: string) => 
     window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
     const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
     const chunks: string[] = [];
+    const pdfLines: OcrLine[] = [];
     const pageLimit = Math.min(pdf.numPages, 3);
     for (let pageNo = 1; pageNo <= pageLimit; pageNo++) {
       onProgress(`Reading PDF page ${pageNo} of ${pageLimit}…`);
@@ -121,11 +126,13 @@ async function readDocumentWithOcr(file: File, onProgress: (message: string) => 
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Could not prepare the PDF page.");
       await page.render({ canvasContext: context, viewport }).promise;
-      chunks.push((await worker.recognize(canvas)).data.text);
+      const pageData = (await worker.recognize(canvas)).data;
+      chunks.push(pageData.text);
+      pdfLines.push(...(pageData.lines ?? []).map(l => ({ text: l.text, confidence: l.confidence })));
       canvas.width = 0;
       canvas.height = 0;
     }
-    return chunks.join("\n\n");
+    return { text: chunks.join("\n\n"), lines: pdfLines };
   } finally {
     if (worker) await worker.terminate();
   }
@@ -255,8 +262,14 @@ function ReviewCard({
           <p className="font-semibold text-slate-900">{row.original_filename}</p>
           <p className="mt-1 text-xs text-slate-500">Uploaded by {uploadedBy} · {new Date(row.created_at).toLocaleString("en-IN")}</p>
         </div>
-        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Confirmation required</span>
+        <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-900">Needs your correction</span>
       </div>
+      {row.review_reasons && row.review_reasons.length > 0 && (
+        <div className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs text-amber-900">
+          <p className="font-semibold">Not recorded automatically because:</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">{row.review_reasons.map((reason, index) => <li key={`${reason.code}-${index}`}>{describeReason(reason)}</li>)}</ul>
+        </div>
+      )}
       {parsed.missing.length > 0 && (
         <p className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs text-amber-900">
           OCR could not confirm: {parsed.missing.join(", ")}. Correct these fields before saving.
@@ -297,6 +310,7 @@ export default function FinancialIntake({
   initialItems: IntakeRow[];
   memberNames: Record<string, string>;
 }) {
+  const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<(typeof TYPES)[number]["value"]>("upi");
   const [file, setFile] = useState<File | null>(null);
@@ -330,25 +344,29 @@ export default function FinancialIntake({
       if (authError || !user) throw new Error("Your session expired. Sign in again.");
 
       const hash = await sha256(file);
+      // A repeated screenshot is not blocked here: it is uploaded and the database routes it to the review
+      // queue with a "duplicate" reason. Duplicate financial records are prevented by database constraints.
       const duplicate = await supabase.from("expense_intake")
         .select("id")
         .eq("business_id", businessId)
         .eq("screenshot_sha256", hash)
-        .maybeSingle();
+        .limit(1);
       if (duplicate.error) throw new Error("Could not verify this screenshot for duplicates.");
-      if (duplicate.data) throw new Error("This payment screenshot has already been submitted.");
+      const seenBefore = (duplicate.data?.length ?? 0) > 0;
 
       let parsed: ParsedPayment;
+      let ocr;
       try {
-        parsed = parsePaymentText(await readDocumentWithOcr(file, setMessage));
+        const reading = await readDocumentWithOcr(file, setMessage);
+        parsed = parsePaymentText(reading.text);
+        ocr = buildOcrMetadata(reading.lines, parsed, reading.text);
       } catch (ocrError) {
         parsed = {
           source: "unknown",
           evidence: "screenshot_unverified",
           missing: ["amount", "status", "referenceId", "paidAt", "paidTo", "paidBy", "upiId", "bankOrApp"],
         };
-        setMessageType("error");
-        setMessage(`Automatic reading failed: ${errorMessage(ocrError)} The proof is saved for manual review.`);
+        ocr = failedOcrMetadata(errorMessage(ocrError));
       }
 
       const id = crypto.randomUUID();
@@ -361,6 +379,8 @@ export default function FinancialIntake({
       if (uploadError) throw new Error(`File upload failed: ${uploadError.message}`);
       uploadedPath = path;
 
+      // Saved as "needs review" first, so a closed tab or network drop can never leave an unreviewed payment counted.
+      // Upload and OCR audit entries are written by the database (clients cannot write audit rows).
       const { error: rowError } = await supabase.from("expense_intake").insert({
         id,
         business_id: businessId,
@@ -375,55 +395,36 @@ export default function FinancialIntake({
         extracted_data: {
           ...parsed,
           engine: "tesseract.js",
-          ocr_status: parsed.missing.length ? "needs_review" : "completed",
-          review_required: true,
+          ocr_status: ocr.failed ? "failed" : parsed.missing.length ? "needs_review" : "completed",
+          ocr,
         },
       });
-      if (rowError) throw new Error(`The review record could not be saved: ${rowError.message}`);
-      const { error: ocrAuditError } = await supabase.from("expense_intake_audit").insert({
-        intake_id: id,
-        business_id: businessId,
-        actor: user.id,
-        action: "ocr_saved",
-        payload: {
-          engine: "tesseract.js",
-          fields_detected: Object.keys(parsed).filter(key => parsed[key as keyof ParsedPayment] !== undefined),
-          notes: parsed.missing,
-        },
-      });
-      if (ocrAuditError) console.error("Could not record OCR audit:", ocrAuditError.message);
-      const { error: auditError } = await supabase.from("expense_intake_audit").insert({
-        intake_id: id,
-        business_id: businessId,
-        actor: user.id,
-        action: "uploaded",
-        payload: {
-          filename: file.name,
-          mime_type: file.type,
-          size: file.size,
-          document_type: kind,
-        },
-      });
-      if (auditError) console.error("Could not record intake upload audit:", auditError.message);
-
+      if (rowError) throw new Error(`The upload could not be saved: ${rowError.message}`);
       uploadedPath = null;
-      setItems(current => [{
-        id,
-        storage_path: path,
-        original_filename: file.name,
-        document_type: kind,
-        status: "needs_user_review",
-        created_at: new Date().toISOString(),
-        uploaded_by: user.id,
-        extracted_data: { ...parsed, ocr_status: parsed.missing.length ? "needs_review" : "completed" },
-        user_amount: null,
-        user_notes: null,
-        user_transaction_date: null,
-      }, ...current]);
-      setMessageType("success");
-      setMessage(parsed.amount
-        ? `OCR found ₹${parsed.amount.toLocaleString("en-IN")}. Verify every field before recording.`
-        : "OCR completed. Verify or enter the payment details before recording.");
+
+      // The database decides: clearly successful + confident + not a duplicate => recorded automatically; otherwise review.
+      const { data: decision, error: decisionError } = await supabase.rpc("process_payment_proof", { p_intake: id });
+      const outcome = decision as { outcome?: string; expense_id?: string; reasons?: IntakeReason[] } | null;
+      const summary = parsed.amount ? `₹${parsed.amount.toLocaleString("en-IN")}${parsed.paidTo ? ` to ${parsed.paidTo}` : ""}` : "the payment";
+
+      if (!decisionError && outcome?.outcome === "auto_recorded") {
+        setMessageType("success");
+        setMessage(`Recorded automatically: ${summary}. Your dashboard totals are updated.`);
+      } else {
+        const reasons = outcome?.reasons ?? [];
+        setItems(current => [{
+          id, storage_path: path, original_filename: file.name, document_type: kind, status: "needs_user_review",
+          created_at: new Date().toISOString(), uploaded_by: user.id, extracted_data: { ...parsed, ocr }, user_amount: null,
+          user_notes: null, user_transaction_date: null, review_reasons: reasons,
+        }, ...current]);
+        setMessageType("error");
+        setMessage(decisionError
+          ? "Uploaded and saved in your review queue. Automatic recording could not run, so please check the details and confirm."
+          : seenBefore && reasons.some(reason => reason.code.startsWith("duplicate"))
+            ? "This looks like a payment proof you already uploaded. It was not recorded; it is in your review queue."
+            : `Not recorded automatically. ${reasons.length ? describeReason(reasons[0]) : "Please check the details."} It is waiting in your review queue.`);
+      }
+      router.refresh();
       setFile(null);
       if (inputRef.current) inputRef.current.value = "";
     } catch (error) {
@@ -445,14 +446,14 @@ export default function FinancialIntake({
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="mb-5">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-teal-700">Payment proof scanner</p>
-          <h2 className="mt-1 text-xl font-bold text-slate-950">Upload & verify payment</h2>
-          <p className="mt-1 text-sm leading-6 text-slate-600">OCR reads Google Pay, PhonePe, Paytm, bank and other UPI screenshots locally. Nothing is posted until you confirm it.</p>
+          <h2 className="mt-1 text-xl font-bold text-slate-950">Upload payment proof</h2>
+          <p className="mt-1 text-sm leading-6 text-slate-600">OCR reads Google Pay, PhonePe, Paytm, bank and other UPI screenshots on your device. A payment that is clearly successful and read with high confidence is recorded automatically under your name. Anything uncertain, failed, pending or duplicated waits in your review queue and is never counted.</p>
         </div>
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
           <label className="text-sm font-semibold text-slate-800">Document type<select value={kind} onChange={event => setKind(event.target.value as typeof kind)} className={fieldClass}>{TYPES.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
           <label className="text-sm font-semibold text-slate-800">Screenshot or PDF<input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required onChange={event => setFile(event.target.files?.[0] ?? null)} className="mt-1 block w-full rounded-lg border border-dashed border-slate-300 bg-slate-50 p-3 text-sm font-normal text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-teal-50 file:px-3 file:py-2 file:font-semibold file:text-teal-800" /></label>
           <div className="sm:col-span-2 flex flex-wrap items-center gap-3">
-            <button disabled={busy || !file} className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Reading proof…" : "Upload & scan"}</button>
+            <button disabled={busy || !file} className="rounded-lg bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50">{busy ? "Reading proof…" : "Upload"}</button>
             <span className="text-xs text-slate-500">JPG, PNG, WEBP or PDF · 10 MB maximum</span>
           </div>
           {message && <p role="status" className={`sm:col-span-2 rounded-lg px-3 py-2.5 text-sm ${messageType === "error" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>{message}</p>}
@@ -463,13 +464,13 @@ export default function FinancialIntake({
         <div className="mb-3 flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500">Review queue</p>
-            <h2 className="mt-1 text-xl font-bold text-slate-950">Confirm extracted details</h2>
+            <h2 className="mt-1 text-xl font-bold text-slate-950">Check and correct</h2>
           </div>
           <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{items.length} pending</span>
         </div>
         <div className="space-y-4">
           {items.map(item => <ReviewCard key={item.id} row={item} businessId={businessId} uploadedBy={memberNames[item.uploaded_by] ?? "Team member"} />)}
-          {!items.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">No payment proofs await review.</p>}
+          {!items.length && <p className="rounded-2xl border border-dashed border-slate-300 bg-white p-6 text-sm text-slate-500">Nothing needs your correction.</p>}
         </div>
       </section>
     </div>
