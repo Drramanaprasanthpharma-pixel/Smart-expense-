@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 export async function middleware(req: NextRequest) {
   const path = req.nextUrl.pathname;
-  const isPublic = ["/login", "/signup", "/forgot-password", "/auth"].some(
+  const isPublic = ["/login", "/signup", "/forgot-password", "/auth", "/scanner", "/api/scanner-config"].some(
     (p) => path === p || path.startsWith(p + "/"),
   );
 

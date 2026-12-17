@@ -134,3 +134,12 @@ All active business members are equal partners. There is no owner approval workf
 The intended payment workflow is: a partner uploads evidence, checks/corrects OCR results, selects the payer and allocation percentages, and confirms the expense. The existing atomic `save_expense(p_business, payload)` RPC is the posting path to preserve duplicate checks, allocations, payment records, journal entries, receipts and notifications.
 
 **Important:** the current OCR intake form saves review details only; it does not yet call `save_expense`. Until that confirmation flow is implemented and tested, uploads remain intake evidence and do not change expense or payment totals. Do not enable owner-only invite restrictions; invitation access must be aligned with the equal-partner model.
+
+## Payment scanner (`/scanner`)
+
+A mobile-first UPI payment screenshot scanner with on-device OCR, installable as its own home-screen app. It lives in `public/scanner/` and is served at `/scanner`.
+
+- **Same accounts and business.** Sign in with your Smart Business Finance email and password. The scanner's room is your business; its members are your active business members. Partners are invited from the dashboard.
+- **Same Supabase project.** `supabase/migrations/0007_payment_scanner.sql` adds only `scanner_entries` and `scanner_sync` (plus two small `scanner_*` functions and triggers). Screenshots reuse the private `screenshots` bucket. Run the migration once, after 0001-0006.
+- **No extra config.** `/scanner/config.js` is generated from `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+- Works offline: saves are queued on the phone and uploaded when back online. Duplicate Transaction IDs are blocked per business.
