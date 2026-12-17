@@ -1,8 +1,8 @@
 /*
- * Online sync for the payment scanner, running inside Smart Business Finance.
- * Uses the app's own Supabase project: a scanner "room" is a business, a room
- * member is an active business_members row, payments live in scanner_entries
- * and screenshots in the existing private "screenshots" bucket.
+ * Online sync for the payment scanner. Uses the existing Supabase project: a
+ * "room" is a row in businesses, a room member is an active business_members
+ * row, payments live in scanner_entries and screenshots in the private
+ * "screenshots" bucket.
  *
  * Provides the same `window.claude.use("db" | "assets" | "user")` interface the
  * scanner (app.js) already talks to, but backed by a shared Supabase "room"
@@ -661,7 +661,7 @@
   }
 
   async function renameRoom() {
-    throw new Error("Rename the business from the Smart Business Finance dashboard.");
+    throw new Error("Renaming the room is not supported yet.");
   }
 
   const dbApi = {
@@ -1105,7 +1105,7 @@
       } else {
         const raw = $("invite-input").value.trim();
         const token = (raw.match(/\/join\/([^/?#\s]+)/)?.[1] || raw).trim();
-        if (!token) { say("room-status", "Paste the invite link you were sent."); return; }
+        if (!token) { say("room-status", "Paste the invite code you were sent."); return; }
         const bytes = new TextEncoder().encode(token);
         const digest = await crypto.subtle.digest("SHA-256", bytes);
         const tokenHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -1225,6 +1225,36 @@
     $("join-room-form").addEventListener("submit", (e) => submitRoom("join", e));
     $("room-signout").addEventListener("click", signOut);
     $("sign-out").addEventListener("click", signOut);
+    $("make-invite").addEventListener("click", async () => {
+      const status = $("invite-status");
+      status.textContent = "";
+      try {
+        const bytes = crypto.getRandomValues(new Uint8Array(32));
+        const token = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+        const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+        const tokenHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+        const res = await sb.rpc("create_business_invitation", {
+          p_business: state.roomId, p_token_hash: tokenHash,
+          p_expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+        if (res.error) throw new Error(res.error.message);
+        $("invite-code").value = token;
+        $("invite-result").hidden = false;
+        status.textContent = "Share this code with your partner. It works once and expires in 7 days.";
+      } catch (error) {
+        status.textContent = error?.message || "Could not create an invite code.";
+      }
+    });
+    $("copy-invite").addEventListener("click", async () => {
+      const code = $("invite-code").value;
+      try {
+        await navigator.clipboard.writeText(code);
+        $("invite-status").textContent = "Code copied.";
+      } catch {
+        $("invite-code").select();
+        $("invite-status").textContent = "Select the code and copy it.";
+      }
+    });
     $("profile-form").addEventListener("submit", submitProfile);
     $("profile-cancel").addEventListener("click", () => show("app"));
     $("edit-profile").addEventListener("click", () => {

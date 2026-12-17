@@ -2,7 +2,6 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="/scanner/">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1514">
 <meta name="description" content="Scan UPI payment screenshots, confirm payment details, and share them with your business partners.">
@@ -179,7 +178,7 @@ dialog img{max-height:70vh;object-fit:contain}
     <div>
       <div class="eyebrow">One shared room</div>
       <h1>Set up your business room</h1>
-      <p class="sub">Use the same email and password as Smart Business Finance. Your business is the room. If you already have one, it opens automatically. Otherwise create it here, or join with an invite link from a partner.</p>
+      <p class="sub">Sign in or create an account. Then create your room, or join your partner’s room with an invite code.</p>
     </div>
     <form id="create-room-form" class="grid">
       <div class="full">
@@ -190,8 +189,8 @@ dialog img{max-height:70vh;object-fit:contain}
     </form>
     <form id="join-room-form" class="grid">
       <div class="full">
-        <label for="invite-input">Or join with an invite link</label>
-        <input id="invite-input" autocomplete="off" spellcheck="false" placeholder="https://your-app.vercel.app/join/..." required>
+        <label for="invite-input">Or join with an invite code</label>
+        <input id="invite-input" autocomplete="off" spellcheck="false" placeholder="Paste the invite code" required>
       </div>
       <div class="full actions"><button class="btn ghost" type="submit">Join room</button></div>
     </form>
@@ -257,7 +256,13 @@ dialog img{max-height:70vh;object-fit:contain}
     <details>
       <summary class="muted">Partners</summary>
       <div class="stack" style="margin-top:8px">
-        <p class="muted">Invite partners from the <a href="/dashboard">Smart Business Finance dashboard</a>.</p>
+        <button id="make-invite" class="btn" type="button">Create invite code</button>
+        <div id="invite-result" class="stack" hidden>
+          <label for="invite-code">One-time invite code (valid 7 days)</label>
+          <input id="invite-code" readonly spellcheck="false">
+          <button id="copy-invite" class="btn ghost" type="button">Copy code</button>
+        </div>
+        <p id="invite-status" class="muted" role="status"></p>
         <div id="members"></div>
         <div class="actions"><button id="sign-out" class="btn ghost" type="button">Sign out</button></div>
       </div>
