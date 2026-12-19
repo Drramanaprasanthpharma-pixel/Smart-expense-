@@ -20,4 +20,4 @@ Plain static site: no build step.
 
 ## Files
 
-`index.html`, `app.js` (screens, OCR) · `cloud-store.js` (sync) · `local-store.js` (phone-only fallback) · `config.js` · `service-worker.js`, `manifest.webmanifest`, `icons/` · `tess/`, `lang/` (OCR) · `vendor/` (Supabase client) · `supabase/migrations/` (database).
+`index.html`, `app.js` (screens, OCR), `ocr-refine.js` (readable OCR safety layer: rupee-sign misreads, UPI ID voting, names, dates) · `cloud-store.js` (sync) · `local-store.js` (phone-only fallback) · `config.js` · `service-worker.js`, `manifest.webmanifest`, `icons/` · `tess/`, `lang/` (OCR) · `vendor/` (Supabase client) · `supabase/migrations/` (database).

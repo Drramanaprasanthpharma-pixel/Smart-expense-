@@ -1,8 +1,9 @@
-const CACHE_NAME = "payment-scanner-v2";
+const CACHE_NAME = "payment-scanner-v3";
 const APP_SHELL = [
   "./",
   "./index.html",
   "./app.js",
+  "./ocr-refine.js",
   "./config.js",
   "./local-store.js",
   "./cloud-store.js",
